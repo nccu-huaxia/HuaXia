@@ -82,7 +82,10 @@ route('/rooms', async () => {
       const bk = byId.get(b.dataset.cancel);
       if (!bk?.series_id) {
         if (!armDelete(b, '確定取消？')) return;
-        if (await run(() => sb.from('room_bookings').delete().eq('id', bk.id), '已取消')) render();
+        const r = await sb.from('room_bookings').delete().eq('id', bk.id).select('id');
+        if (r.error) return toast('取消失敗：' + errText(r.error), 'bad');
+        if (!r.data?.length) return toast('沒有取消到：可能這筆不是你借的，或已經被取消了。請重新整理再試一次。', 'bad');
+        toast('已取消', 'ok'); render();
         return;
       }
       const c = await formDialog({
@@ -90,11 +93,15 @@ route('/rooms', async () => {
         fields: [{ type: 'note', text: `${bk.room}　${fmtDate(bk.starts_at)} ${hm(bk.starts_at)}–${hm(bk.ends_at)}　這是重複的借用。` }],
       });
       if (!c) return;
+      // 刪完確認真的有刪到（資料庫擋下來時不會報錯，只會刪 0 筆）
       const q = sb.from('room_bookings').delete();
-      const ok = c.__danger
-        ? await run(() => q.eq('series_id', bk.series_id).gte('starts_at', bk.starts_at), '已取消這次和之後的借用')
-        : await run(() => q.eq('id', bk.id), '已取消這次');
-      if (ok) render();
+      const r = c.__danger
+        ? await q.eq('series_id', bk.series_id).gte('starts_at', bk.starts_at).select('id')
+        : await q.eq('id', bk.id).select('id');
+      if (r.error) { console.log('cancel failed', r.error); return toast('取消失敗：' + errText(r.error), 'bad'); }
+      if (!r.data?.length) return toast('沒有取消到：可能這筆不是你借的，或已經被取消了。請重新整理再試一次。', 'bad');
+      toast(c.__danger ? `已取消這次和之後的 ${r.data.length} 筆借用` : '已取消這次', 'ok');
+      render();
     }));
   });
   const days = Array.from({ length: DAYS }, (_, i) => addDays(today(), i));
