@@ -362,3 +362,20 @@ test('座位表複製到其他首：同一個人坐同一個位置，聲部名�
   assert.equal(r.seats.filter((s) => String(s.k).startsWith('x:')).length, 1);
   assert.deepEqual([r.placed, r.total], [2, 3]);
 });
+
+test('大團打擊樂器整場位置固定：跟著樂器（聲部名稱），不跟著人；新儲存的那首優先', async () => {
+  const { percLayout, applyPercLayout } = await import('../js/logic.js');
+  const parts = [{ id: 'a1', name: '定音鼓' }, { id: 'a2', name: '小拔' }, { id: 'b1', name: '定音鼓' }, { id: 'b2', name: '二胡' }, { id: 'c1', name: '小拔' }];
+  const charts = [
+    { piece_id: 'A', updated_at: '2026-11-30T01', seats: [{ k: 'g:甲', part: 'a1', x: -4, y: 6, rot: 10 }, { k: 'g:乙', part: 'a2', x: 3, y: 6 }] },
+    { piece_id: 'C', updated_at: '2026-11-30T05', seats: [{ k: 'g:丙', part: 'c1', x: 1, y: 7 }] },
+  ];
+  const lay = percLayout(charts, parts);
+  assert.deepEqual(lay.get('定音鼓'), [{ x: -4, y: 6, rot: 10 }]);
+  assert.deepEqual(lay.get('小拔'), [{ x: 1, y: 7 }]);   // C 比較新
+  const r = applyPercLayout([{ k: 'g:丁', part: 'b1', x: 0, y: 3 }, { k: 'u:x', part: 'b2', x: 2, y: 2 }], parts, lay);
+  assert.ok(r.changed);
+  assert.deepEqual(r.seats[0], { k: 'g:丁', part: 'b1', x: -4, y: 6, rot: 10 });   // 換人打，定音鼓還在原位
+  assert.deepEqual(r.seats[1], { k: 'u:x', part: 'b2', x: 2, y: 2 });               // 不是打擊的不動
+  assert.equal(applyPercLayout(r.seats, parts, lay).changed, false);
+});

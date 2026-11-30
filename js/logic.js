@@ -585,3 +585,35 @@ export function copySeats(srcSeats, srcParts, dstParts, dstAsg) {
   for (const s of srcSeats) if (String(s.k).startsWith('x:')) out.push({ ...s, k: 'x:' + Math.random().toString(36).slice(2, 10) });
   return { seats: out, placed: out.filter((s) => !String(s.k).startsWith('x:')).length, total: want.length };
 }
+
+// 大團打擊樂器的位置整場固定：位置跟著「樂器」（聲部名稱），不跟著人。
+// percLayout：從各首的座位表整理出每樣打擊樂器的位置（越新儲存的那首優先）
+export function percLayout(charts, parts) {
+  const byId = new Map(parts.map((p) => [p.id, p])), out = new Map();
+  for (const c of [...charts].sort((a, b) => String(b.updated_at || '').localeCompare(String(a.updated_at || '')))) {
+    const mine = new Map();
+    for (const s of c.seats || []) {
+      const pt = byId.get(s.part); if (!isPercPart(pt)) continue;
+      const k = normPart(pt.name); if (!mine.has(k)) mine.set(k, []);
+      mine.get(k).push({ x: s.x, y: s.y, ...(typeof s.rot === 'number' ? { rot: s.rot } : {}) });
+    }
+    for (const [k, v] of mine) if (!out.has(k)) out.set(k, v);
+  }
+  return out;
+}
+// 把整場的打擊位置套到這首：同名樂器放同一個位置（誰打都一樣）
+export function applyPercLayout(seats, parts, layout) {
+  const byId = new Map(parts.map((p) => [p.id, p])), used = new Map();
+  let changed = false;
+  const next = seats.map((s) => {
+    const pt = byId.get(s.part); if (!isPercPart(pt)) return s;
+    const k = normPart(pt.name), list = layout.get(k), n = used.get(k) || 0;
+    if (!list || n >= list.length) return s;
+    used.set(k, n + 1);
+    const L = list[n], t = { ...s, x: L.x, y: L.y };
+    if (typeof L.rot === 'number') t.rot = L.rot; else delete t.rot;
+    if (t.x !== s.x || t.y !== s.y || t.rot !== s.rot) changed = true;
+    return t;
+  });
+  return { seats: next, changed };
+}
