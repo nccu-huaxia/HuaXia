@@ -405,3 +405,13 @@ test('英文縮寫的打擊樂器：Timp.＝定音鼓、B.D.＝大鼓（不是�
   assert.equal(percKey('Sus. Cym.'), percKey('吊鈸'));
   assert.equal(percKey('Glock.'), percKey('鋼片琴'));
 });
+
+test('打擊聲部寫了好幾樣（定音鼓、三角鐵）：第一樣當這個位置的樂器，其他樣還擺在台上（淡淡顯示）', async () => {
+  const { percKeys, percLayout, applyPercLayout, percGhosts } = await import('../js/logic.js');
+  assert.deepEqual(percKeys('定音鼓、三角鐵'), ['定音鼓', '三角鐵']);
+  const parts = [{ id: 's1', name: '定音鼓' }, { id: 's2', name: '三角鐵' }, { id: 's3', name: '大軍鼓' }, { id: 't1', name: '定音鼓、三角' }];
+  const lay = percLayout([{ seats: [{ k: 'a', part: 's1', x: -4, y: 6 }, { k: 'b', part: 's2', x: -3, y: 5 }, { k: 'c', part: 's3', x: 0, y: 7 }] }], parts);
+  const r = applyPercLayout([{ k: 'd', part: 't1', x: 1, y: 1 }], parts, lay);
+  assert.deepEqual([r.seats[0].x, r.seats[0].y], [-4, 6]);
+  assert.deepEqual(percGhosts(lay, [parts[3]]).map((g) => g.name).sort(), ['三角鐵', '大軍鼓']);
+});

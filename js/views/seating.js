@@ -410,13 +410,13 @@ route('/pieces/:id/seating', async ({ id }) => {
       }
     });
     // 打擊位置共用：勾選的曲目（目前狀態從各首座位表讀）
-    const syncChecks = () => $$('#perc-share input').forEach((c) => { c.checked = c.dataset.self ? percShare : !!Tcache.charts.find((x) => x.piece_id === c.value)?.stage?.percShare; });
+    const syncChecks = () => $$('#perc-share input[value]').forEach((c) => { c.checked = percShare && !!Tcache.charts.find((x) => x.piece_id === c.value)?.stage?.percShare; });
     syncChecks();
     $('#perc-apply')?.addEventListener('click', async (e) => {
       const btn = e.currentTarget; btn.disabled = true;
       try {
-        const want = new Set($$('#perc-share input:checked').map((c) => c.value));
-        percShare = want.has(id);
+        const want = new Set($$('#perc-share input[value]:checked').map((c) => c.value));
+        percShare = want.size > 0;  // 有勾其他首，這首就一定在裡面（用這首的位置）
         const lay = percLayout([{ seats, updated_at: '9999' }], pts);
         const [{ data: allAsg }, T] = await Promise.all([sb.from('part_assignments').select('*'), loadTutti()]);
         let n = 0;
@@ -517,7 +517,7 @@ route('/pieces/:id/seating', async ({ id }) => {
       <span class="small muted" id="seat-done"></span>${canEdit ? '<button class="btn sm ghost" id="done-reset" title="清掉「已固定」的標記（位置不會變）">取消固定</button>' : ''}</div>
     ${canEdit ? '<p class="small muted no-print seat-filt-hint">一次點一個或幾個聲部來排，其他聲部會先藏起來；排好按「儲存」，這些聲部就會固定、淡淡地一直顯示，方便排下一個聲部。</p>' : ''}
     <div id="perc-share" class="perc-share no-print" hidden><b>🥁 打擊位置一樣的曲目</b><span class="small muted">勾選的曲目，打擊樂器會放在同一個位置（跟著樂器、不跟著人，誰打都一樣）。按「套用」會用<b>這首</b>現在的打擊位置。</span>
-      <div class="perc-list">${order.map((x) => `<label><input type="checkbox" value="${x.id}" ${x.id === id ? 'data-self="1"' : ''}> ${esc(x.title)}${x.id === id ? '（這首）' : ''}</label>`).join('')}</div>
+      <div class="perc-list">${order.map((x) => x.id === id ? `<label class="self"><input type="checkbox" checked disabled> ${esc(x.title)}（這首，一定包含）</label>` : `<label><input type="checkbox" value="${x.id}"> ${esc(x.title)}</label>`).join('')}</div>
       <button class="btn sm pri" id="perc-apply">套用</button></div>
     <div class="seat-legend">${legend}<span class="seat-zoom no-print"><button class="btn sm ghost" data-zoom="-">－ 縮小</button><button class="btn sm ghost" data-zoom="+">＋ 放大</button></span></div>
     <div id="seat-remote" class="seat-remote no-print" hidden>別人剛儲存了新的座位表，你這邊的調整還沒存。
