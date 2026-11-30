@@ -981,6 +981,8 @@ test('曲目資料夾：幹部可以建、放曲目（一首可以在好幾個�
   assert.equal((await as(B, `select id from piece_folders`)).rows.length, 2);
   assert.equal((await as(B, `select piece_id from piece_folder_items`)).rows.length, 2);
   assert.ok((await as(A, `insert into piece_folders (name) values ('  ')`)).error);
+  assert.equal((await as(A, `update piece_folders set archived = true where id = '${F2}' returning id`)).rows.length, 1);
+  assert.equal((await as(B, `update piece_folders set archived = false where id = '${F2}' returning id`)).rows.length, 0);
   await as(A, `delete from piece_folders where id = '${F}'`);
   assert.equal((await as(A, `select 1 from piece_folder_items`)).rows.length, 1);   // 刪資料夾不會刪曲目
   assert.equal((await as(A, `select 1 from pieces where id = '${P1}'`)).rows.length, 1);

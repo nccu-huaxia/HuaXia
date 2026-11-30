@@ -242,10 +242,11 @@ async function editScore(s) {
 async function editFolder(f = null) {
   const v = await formDialog({ title: f ? '資料夾' : '新增資料夾', submit: f ? '儲存' : '建立', danger: f ? '刪除資料夾' : null,
     fields: [{ name: 'name', label: '資料夾名稱', required: true, value: f?.name || '', placeholder: '例：1151公演、絲竹比賽', full: true },
-      ...(f ? [{ type: 'note', text: '刪除資料夾只會刪掉這個分類，裡面的曲目還在「全部曲目」。' }] : [])] });
+      ...(f ? [{ name: 'archived', label: '封存', type: 'toggle', text: '封存這個資料夾（平常不顯示，按「顯示封存」才看得到）', value: f.archived },
+        { type: 'note', text: '刪除資料夾只會刪掉這個分類，裡面的曲目還在「全部曲目」。' }] : [])] });
   if (!v) return;
   if (v.__danger) await run(() => sb.from('piece_folders').delete().eq('id', f.id), '已刪除資料夾');
-  else if (f) await run(() => sb.from('piece_folders').update({ name: v.name }).eq('id', f.id), '已儲存');
+  else if (f) await run(() => sb.from('piece_folders').update({ name: v.name, archived: !!v.archived }).eq('id', f.id), v.archived && !f.archived ? '已封存資料夾' : '已儲存');
   else await run(() => sb.from('piece_folders').insert({ name: v.name, sort: Date.now() % 2147483647 }), '已建立資料夾');
   render();
 }
@@ -274,7 +275,7 @@ route('/pieces', async () => {
   const [{ data: folders }, { data: items }] = p.insider
     ? await Promise.all([sb.from('piece_folders').select('*').order('sort').order('created_at'), sb.from('piece_folder_items').select('*')])
     : [{ data: [] }, { data: [] }];
-  const fl = folders || [], it = items || [];
+  const fl = (folders || []).filter((f) => showArch || !f.archived), it = items || [];
   const card = (pc, folder = null) => {
     const pts = parts.filter((x) => x.piece_id === pc.id);
     const short = pieceShortage(pts, asg);
@@ -288,8 +289,8 @@ route('/pieces', async () => {
   const folderBox = (f) => {
     const ids = new Set(it.filter((x) => x.folder_id === f.id).map((x) => x.piece_id));
     const fp = list.filter((pc) => ids.has(pc.id)), mins = fp.filter((x) => !x.archived).reduce((n, x) => n + (Number(x.duration_min) || 0), 0);
-    return `<details class="pfolder" data-folder="${f.id}" ${isOpen(f.id) ? 'open' : ''}>
-      <summary><span class="pf-name">📁 ${esc(f.name)}</span><span class="muted small">${fp.length} 首${mins ? `・約 <span class="mono">${Math.round(mins)}</span> 分鐘` : ''}</span>
+    return `<details class="pfolder ${f.archived ? 'arch' : ''}" data-folder="${f.id}" ${isOpen(f.id) ? 'open' : ''}>
+      <summary><span class="pf-name">📁 ${esc(f.name)}</span>${f.archived ? '<span class="chip">已封存</span>' : ''}<span class="muted small">${fp.length} 首${mins ? `・約 <span class="mono">${Math.round(mins)}</span> 分鐘` : ''}</span>
         ${p.officer ? `<span class="pf-act"><button class="btn sm ghost" data-pick="${f.id}">＋ 加曲目</button><button class="btn sm ghost" data-newin="${f.id}">＋ 新增曲目</button><button class="btn sm ghost" data-fedit="${f.id}">改名／刪除</button></span>` : ''}</summary>
       ${fp.length ? `<div class="piece-grid">${fp.map((pc) => card(pc, f)).join('')}</div>` : `<p class="muted small pf-empty">${p.officer ? '還沒有曲目：按「＋ 加曲目」勾選，或把下面的曲目拖進來。' : '還沒有曲目。'}</p>`}
     </details>`;

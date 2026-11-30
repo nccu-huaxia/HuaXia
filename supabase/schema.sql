@@ -311,6 +311,7 @@ create table if not exists public.piece_folder_items (
   primary key (folder_id, piece_id)
 );
 create index if not exists piece_folder_items_piece on public.piece_folder_items (piece_id);
+alter table public.piece_folders add column if not exists archived boolean not null default false;  -- 封存的資料夾平常不顯示（按「顯示封存」才出現）
 
 -- 座位表：每首曲子一份；seats = [{k:'u:<id>'|'r:<id>', part:<part id>, x, y}]（公尺，舞台前緣中央為 0,0）
 create table if not exists public.seating_charts (

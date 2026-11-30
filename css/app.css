@@ -747,6 +747,7 @@ input[type="date"]::-webkit-date-and-time-value, input[type="time"]::-webkit-dat
 .pfolder .pf-act { margin-left: auto; display: inline-flex; flex-wrap: wrap; gap: 6px; }
 .pfolder.drop { outline: 2px dashed var(--accent, var(--ink)); outline-offset: 2px; }
 .pfolder.all { background: transparent; }
+.pfolder.arch { opacity: 0.6; }
 .pf-empty { margin: 0 0 6px; }
 .piece-card { position: relative; }
 .piece-card .pc-out { position: absolute; top: 8px; right: 8px; width: 26px; height: 26px; border-radius: 50%; border: 1px solid var(--line); background: var(--surface); color: var(--muted); cursor: pointer; font-size: 16px; line-height: 1; }
