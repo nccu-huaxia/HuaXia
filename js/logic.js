@@ -503,7 +503,8 @@ export function linkErrorFromUrl(search, hash) {
 
 // ---- 匯入 Excel 編制表 ----
 // 一列：A 欄樂器，其他欄是人名（可以一格一個，或一格用「、」隔開）；數字（人數）、「沒譜」、標題列略過
-const SKIP_CELL = /^(數量|備注|備註|人類|人名|人員|樂器|沒譜|無|-+)$/;
+// 不是人名的格子（標題、空白標記）：匯入時略過
+const SKIP_CELL = /^[（(]?(數量|備注|備註|人類|人名|人員|樂器|沒譜|無|未填|待填|待定|未定|從缺|缺|空|空位|找人中|tbd|\?+|？+|-+)[)）]?$/i;
 export function cleanName(t) {
   return String(t ?? '').replace(/[*＊#＃]/g, '').replace(/\s+/g, '').trim();
 }

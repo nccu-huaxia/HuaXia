@@ -758,3 +758,4 @@ input[type="date"]::-webkit-date-and-time-value, input[type="time"]::-webkit-dat
 .perc-list { display: flex; flex-wrap: wrap; gap: 6px 16px; }
 .perc-list label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
 .seat-svg .seat-u.ghost { opacity: 0.35; pointer-events: none; } .seat-svg .seat-u.ghost .ins { stroke-dasharray: 0.08 0.06; }
+.btn.danger-t { color: var(--bad); }

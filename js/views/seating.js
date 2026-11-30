@@ -1,6 +1,6 @@
 // 座位表：依編制自動排位，拖曳微調；可以手動加樂器（打名字）；大團／絲竹可以一首一首往下排；幹部與組長可以儲存
 import { sb, state, route, go, esc, run, toast, empty, nameOf, formDialog, $, $$ } from '../core.js';
-import { byTitle, copySeats, percLayout, applyPercLayout, percGhosts, stageShape, onStage, instFootprint, seatFootprint, INST_SHAPES, percLead, isPercPart, STAGES, SEAT_STYLES, SECTIONS, autoSeat, reconcileSeats, conductorAt, guessSection, STAND_AHEAD } from '../logic.js';
+import { byTitle, asgKey, copySeats, percLayout, applyPercLayout, percGhosts, stageShape, onStage, instFootprint, seatFootprint, INST_SHAPES, percLead, isPercPart, STAGES, SEAT_STYLES, SECTIONS, autoSeat, reconcileSeats, conductorAt, guessSection, STAND_AHEAD } from '../logic.js';
 
 export const ENSEMBLE = { tutti: '大團', sizhu: '絲竹' };
 const isExtra = (s) => String(s.k).startsWith('x:');
@@ -240,6 +240,7 @@ route('/pieces/:id/seating', async ({ id }) => {
         const ip = pts.find((x) => x.id === s.part)?.name || s.inst || '';
         $('#sel-name').textContent = `${seatLabel(s.k, rs, s) || ''}${isGuest(s) ? '（未加入）' : ''}${ip ? '・' + ip : ''}`;
         $('#sel-edit').hidden = !isExtra(s);
+        $('#sel-drop').hidden = !(p.officer && !isExtra(s));
         $('#sel-here').hidden = percLead(seats, pts)[sel] < 0;
       }
     }
@@ -367,6 +368,19 @@ route('/pieces/:id/seating', async ({ id }) => {
     $('#sel-r')?.addEventListener('click', () => sel >= 0 && rotate(sel, 15));
     $('#sel-reset')?.addEventListener('click', () => sel >= 0 && rotate(sel, null));
     $('#sel-edit')?.addEventListener('click', () => sel >= 0 && editExtra(sel));
+    // 不需要的人（例：Excel 匯入的「(未填)」）：從這首的編制移除，座位一起拿掉；按兩次確認
+    $('#sel-drop')?.addEventListener('click', async (e) => {
+      const b = e.currentTarget, s = seats[sel]; if (!s) return;
+      if (!b.dataset.armed) { b.dataset.armed = '1'; b.textContent = '確定移除？再按一次'; return; }
+      delete b.dataset.armed; b.textContent = '從這首編制移除';
+      const k = String(s.k), q = sb.from('part_assignments').delete().eq('part_id', s.part);
+      const r = await (k.startsWith('u:') ? q.eq('user_id', k.slice(2)) : k.startsWith('r:') ? q.eq('ringer_id', k.slice(2)) : q.eq('guest_name', k.slice(2))).select('part_id');
+      if (r.error) return toast('移除失敗：' + r.error.message, 'bad');
+      if (!r.data?.length) return toast('沒有移除到（可能已經被拿掉了）', 'bad');
+      const ai = myAsg.findIndex((a) => a.part_id === s.part && asgKey(a) === k); if (ai >= 0) myAsg.splice(ai, 1);
+      seats.splice(sel, 1); sel = -1; dirty = true; draw();
+      toast('已從這首的編制移除，記得按「儲存」座位表', 'ok');
+    });
     // 人改坐到這樣樂器旁邊：把它排到同一個人的其他樂器前面
     $('#sel-here')?.addEventListener('click', () => {
       const L = percLead(seats, pts)[sel]; if (sel < 0 || L < 0) return;
@@ -511,7 +525,7 @@ route('/pieces/:id/seating', async ({ id }) => {
       <span class="small muted"><b>長按</b>圓點約半秒（圓圈變色）再拖，才會移動；圓點前的短線是譜架（每個位置連譜架約 1.1 × 1.3 公尺）；點一下選取，再按「左轉／右轉」或拖他的譜架那條線轉方向；虛線圈是還沒加入網站或手動加的人。換舞台或排法會重新排位。</span></div>
     <div id="seat-sel" class="seat-sel no-print" hidden><b id="sel-name"></b>
       <button class="btn sm" id="sel-l" title="逆時針轉 15 度">⟲ 左轉</button><button class="btn sm" id="sel-r" title="順時針轉 15 度">右轉 ⟳</button>
-      <button class="btn sm ghost" id="sel-reset">朝指揮</button><button class="btn sm ghost" id="sel-here" title="打擊同一個人負責好幾樣樂器時，人畫在哪一樣旁邊">人坐這裡</button><button class="btn sm ghost" id="sel-edit">修改／刪除</button><button class="btn sm ghost" id="sel-x">完成</button></div>` : ''}
+      <button class="btn sm ghost" id="sel-reset">朝指揮</button><button class="btn sm ghost" id="sel-here" title="打擊同一個人負責好幾樣樂器時，人畫在哪一樣旁邊">人坐這裡</button><button class="btn sm ghost" id="sel-edit">修改／刪除</button><button class="btn sm ghost danger-t" id="sel-drop" title="把這個人從這首的編制拿掉（排人也會一起改）">從這首編制移除</button><button class="btn sm ghost" id="sel-x">完成</button></div>` : ''}
     <div class="seat-filt no-print" id="seat-filt"><span class="small muted">分聲部排：</span>
       <button class="chip-btn" data-sec="">全部</button>${SECTIONS.map((x) => `<button class="chip-btn" data-sec="${x}" style="--c: var(${SEC_VAR[x]})"><i></i>${x}</button>`).join('')}
       <span class="small muted" id="seat-done"></span>${canEdit ? '<button class="btn sm ghost" id="done-reset" title="清掉「已固定」的標記（位置不會變）">取消固定</button>' : ''}</div>

@@ -415,3 +415,8 @@ test('打擊聲部寫了好幾樣（定音鼓、三角鐵）：第一樣當這�
   assert.deepEqual([r.seats[0].x, r.seats[0].y], [-4, 6]);
   assert.deepEqual(percGhosts(lay, [parts[3]]).map((g) => g.name).sort(), ['三角鐵', '大軍鼓']);
 });
+
+test('匯入時略過「(未填)」「待定」這類不是人名的格子', async () => {
+  const { splitNames } = await import('../js/logic.js');
+  assert.deepEqual(splitNames('(未填)、王小明、待定、（缺）、?').map((x) => x.name), ['王小明']);
+});
