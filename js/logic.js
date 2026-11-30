@@ -427,9 +427,6 @@ export function findPartByName(inst, parts) {
   const f = normPart(inst);
   if (!f) return null;
   const label = (p) => normPart(p.parent_id ? (parts.find((x) => x.id === p.parent_id)?.name || '') + p.name : p.name);
-  const exact = leaf.find((p) => normPart(p.name) === f) || leaf.find((p) => label(p) === f);
-  if (exact) return exact;
-  const hits = leaf.filter((p) => { const n = normPart(p.name); return n.length >= 2 && (f.includes(n) || n.includes(f)); })
-    .sort((a, b) => Math.abs(normPart(a.name).length - f.length) - Math.abs(normPart(b.name).length - f.length));
-  return hits[0] || null;
+  // 只認完全一樣的名稱：「大提琴」和「低音大提琴」是不同樂器
+  return leaf.find((p) => normPart(p.name) === f) || leaf.find((p) => label(p) === f) || null;
 }

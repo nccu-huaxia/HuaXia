@@ -300,4 +300,5 @@ test('匯入 Excel 編制表：讀出樂器和人名，略過人數、標題、�
   assert.equal(findPartByName('高笛', parts)?.id, 'p3');
   assert.equal(findPartByName('二胡', parts), null);         // 二胡有分部，不能直接排人
   assert.equal(findPartByName('揚琴', parts), null);
+  assert.equal(findPartByName('大提琴', [{ id: 'b', name: '低音大提琴' }]), null);  // 不同樂器，不能用包含來對
 });

@@ -362,19 +362,26 @@ async function readWorkbook(file, pieces) {
 // 匯入一張表到一首曲子：對不到的樂器新增聲部，這首原本的排人整個換成表上的
 async function importToPiece(sheet, piece, parts, ringers) {
   const people = [...state.people.values()].filter((p) => p.status === 'active');
-  let pts = parts.filter((x) => x.piece_id === piece.id), sort = Math.max(0, ...pts.map((x) => x.sort ?? 0));
-  const rows = [], made = [];
+  let pts = parts.filter((x) => x.piece_id === piece.id);
+  const rows = [], made = [], used = new Set();
+  let sort = 0;
   for (const r of sheet.rows) {
+    sort++;
     let pt = findPartByName(r.inst, pts);
-    if (!pt) {
-      const n = String(r.names.length);
-      const ins = await sb.from('piece_parts').insert({ piece_id: piece.id, name: r.inst, needed: n, needed_min: r.names.length, sort: ++sort }).select().single();
+    const n = r.names.length;
+    if (pt) {
+      // 樂器以 Excel 為準：順序、人數跟著表走
+      const up = pt.parent_id ? { needed: String(n), needed_min: n } : { needed: String(n), needed_min: n, sort };
+      const u = await sb.from('piece_parts').update(up).eq('id', pt.id);
+      if (u.error) throw u.error;
+    } else {
+      const ins = await sb.from('piece_parts').insert({ piece_id: piece.id, name: r.inst, needed: String(n), needed_min: n, sort }).select().single();
       if (ins.error) throw ins.error;
       pt = ins.data; pts = [...pts, pt]; made.push(r.inst);
     }
-    for (const n of r.names) {
-      const m = matchPerson(n, people, ringers);
-      const row = { part_id: pt.id, ...m };
+    used.add(pt.id); if (pt.parent_id) used.add(pt.parent_id);
+    for (const nm of r.names) {
+      const row = { part_id: pt.id, ...matchPerson(nm, people, ringers) };
       const key = JSON.stringify(row);
       if (!rows.some((x) => JSON.stringify(x) === key)) rows.push(row);
     }
@@ -382,14 +389,30 @@ async function importToPiece(sheet, piece, parts, ringers) {
   const del = await sb.from('part_assignments').delete().in('part_id', pts.map((x) => x.id));
   if (del.error) throw del.error;
   if (rows.length) { const ins = await sb.from('part_assignments').insert(rows); if (ins.error) throw ins.error; }
-  return { people: rows.length, guests: rows.filter((x) => x.guest_name).length, made };
+  // 表上沒有的樂器刪掉；但有上傳樂譜的聲部留著（刪聲部會連樂譜一起刪）
+  const extra = pts.filter((x) => !used.has(x.id) && !(x.parent_id && !used.has(x.parent_id) && pts.some((y) => y.id === x.parent_id)));
+  const kept = [], removed = [];
+  if (extra.length) {
+    const ids = pts.map((x) => x.id);
+    const sc = await sb.from('scores').select('part_id').in('part_id', ids);
+    if (sc.error) throw sc.error;
+    const hasScore = new Set((sc.data || []).map((x) => x.part_id));
+    const withKids = (x) => [x.id, ...pts.filter((y) => y.parent_id === x.id).map((y) => y.id)];
+    for (const x of extra) {
+      if (withKids(x).some((id) => hasScore.has(id))) { kept.push(x.name); continue; }
+      const d = await sb.from('piece_parts').delete().eq('id', x.id);
+      if (d.error) throw d.error;
+      removed.push(x.name);
+    }
+  }
+  return { people: rows.length, guests: rows.filter((x) => x.guest_name).length, made, removed, kept };
 }
 function importPanel(pieces, ringers) {
   const live = pieces.filter((pc) => !pc.archived);
   const people = [...state.people.values()].filter((p) => p.status === 'active');
   const tag = (n) => { const m = matchPerson(n, people, ringers); return m.guest_name ? `<span class="imp-n guest" title="網站上找不到這個人，會先記名字">${esc(n.name)}</span>` : `<span class="imp-n ok">${esc(n.name)}</span>`; };
   return `<section class="card imp-panel no-print"><div class="card-head"><h2>匯入編制表</h2><button class="btn sm ghost" id="imp-cancel">取消</button></div>
-    <p class="small muted">每個工作表勾要匯入到哪幾首曲子（已經依名稱猜好）。匯入後，那首曲子<b>原本的排人會整個換成表上的</b>；表上有、網站上沒有的樂器會新增聲部。
+    <p class="small muted">每個工作表勾要匯入到哪幾首曲子（已經依名稱猜好）。匯入後，那首曲子的<b>樂器和排人都會換成表上的</b>（名稱要完全一樣才算同一個樂器）：表上沒有的樂器會刪掉，表上新的會新增，順序照表。
       <span class="imp-n ok">藍字</span>是對到網站帳號的人，<span class="imp-n guest">虛線</span>是還沒加入網站、先記名字的人。</p>
     ${importDraft.map((sh, i) => `<div class="imp-sheet">
       <h3>${esc(sh.sheet)}<small class="muted">　${sh.rows.length} 個樂器</small></h3>
@@ -424,8 +447,9 @@ route('/lineup', async () => {
       b.disabled = true; b.textContent = '匯入中…';
       let n = 0, g = 0, made = 0;
       try {
-        for (const [sh, pc] of jobs) { const r = await importToPiece(sh, pc, parts, ringers); n += r.people; g += r.guests; made += r.made.length; }
-        toast(`已匯入 ${jobs.length} 首：${n} 個位置（其中 ${g} 位還沒加入網站）${made ? `，新增 ${made} 個聲部` : ''}`, 'ok');
+        let removed = 0; const kept = [];
+        for (const [sh, pc] of jobs) { const r = await importToPiece(sh, pc, parts, ringers); n += r.people; g += r.guests; made += r.made.length; removed += r.removed.length; kept.push(...r.kept.map((k) => `${pc.title}「${k}」`)); }
+        toast(`已匯入 ${jobs.length} 首：${n} 個位置（其中 ${g} 位還沒加入網站）${made ? `，新增 ${made} 個樂器` : ''}${removed ? `，刪掉表上沒有的 ${removed} 個樂器` : ''}${kept.length ? `。${kept.join('、')}表上沒有，但有上傳樂譜所以留著，要刪請到曲目頁` : ''}`, kept.length ? 'warn' : 'ok');
         importDraft = null;
       } catch (err) { console.log(err); toast('匯入到一半失敗：' + (err.message || err), 'bad'); }
       render();

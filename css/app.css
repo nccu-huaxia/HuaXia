@@ -693,7 +693,7 @@ input[type="date"]::-webkit-date-and-time-value, input[type="time"]::-webkit-dat
 .seat-nav .btn { max-width: 42%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lineup-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px; margin-bottom: 18px; }
 .lineup-t { width: 100%; border-collapse: collapse; font-size: 14px; }
-.lineup-t th { text-align: left; font-weight: 600; white-space: nowrap; padding: 6px 10px 6px 0; vertical-align: top; width: 1%; }
+.lineup-t th { text-align: left; font-weight: 600; padding: 6px 10px 6px 0; vertical-align: top; width: 7.5em; min-width: 5em; word-break: break-all; }
 .lineup-t td { padding: 4px 0; }
 .lineup-t tr + tr { border-top: 1px solid var(--line); }
 .lineup-t tr.sub th { font-weight: 400; color: var(--muted); padding-left: 8px; }

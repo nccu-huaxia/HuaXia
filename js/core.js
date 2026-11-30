@@ -139,7 +139,7 @@ export function setTheme(t) {
 // ---------- 通知 ----------
 export function toast(msg, kind = '') {
   const t = $('#toast'); t.textContent = msg; t.className = `toast ${kind}`; t.hidden = false;
-  clearTimeout(toast.h); toast.h = setTimeout(() => (t.hidden = true), 3200);
+  clearTimeout(toast.h); toast.h = setTimeout(() => (t.hidden = true), Math.max(3200, msg.length * 90));
 }
 export function errText(e) {
   const m = e?.message || String(e || '');
