@@ -1,6 +1,6 @@
 // 座位表：依編制自動排位，拖曳微調；可以手動加樂器（打名字）；大團／絲竹可以一首一首往下排；幹部與組長可以儲存
 import { sb, state, route, go, esc, run, toast, empty, nameOf, formDialog, $, $$ } from '../core.js';
-import { byTitle, stageShape, onStage, instFootprint, percLead, isPercPart, STAGES, SEAT_STYLES, SECTIONS, autoSeat, reconcileSeats, conductorAt, guessSection, STAND_AHEAD } from '../logic.js';
+import { byTitle, stageShape, onStage, instFootprint, seatFootprint, INST_SHAPES, percLead, isPercPart, STAGES, SEAT_STYLES, SECTIONS, autoSeat, reconcileSeats, conductorAt, guessSection, STAND_AHEAD } from '../logic.js';
 
 export const ENSEMBLE = { tutti: '大團', sizhu: '絲竹' };
 const isExtra = (s) => String(s.k).startsWith('x:');
@@ -38,6 +38,7 @@ function instShape(f) {
     case 'drum': return `<circle class="ins" cx="${fx(X0 + f.d / 2)}" cy="0" r="${fx(f.d / 2)}" />`;
     case 'gong': return `<line class="ins-l frame" x1="${fx(X0 + 0.25)}" y1="-0.5" x2="${fx(X0 + 0.25)}" y2="0.5" /><ellipse class="ins" cx="${fx(X0 + 0.25)}" cy="0" rx="0.07" ry="0.38" />`;
     case 'cymbal': return `<circle class="ins" cx="${fx(X0 + 0.22)}" cy="0" r="0.22" /><circle class="ins-l" cx="${fx(X0 + 0.22)}" cy="0" r="0.04" />`;
+    case 'keys': return `<rect class="ins" x="${X0}" y="${-f.w / 2}" width="${f.d}" height="${f.w}" rx="0.04" />` + Array.from({ length: 13 }, (_, j) => `<line class="ins-l" x1="${X0}" y1="${(-f.w / 2 + (j + 1) * f.w / 14).toFixed(2)}" x2="${(X0 + 0.22).toFixed(2)}" y2="${(-f.w / 2 + (j + 1) * f.w / 14).toFixed(2)}" />`).join('');
     case 'yunluo': return yunluoSvg(0);
     case 'glock': return glockSvg(0);
     case 'yunglock': return yunluoSvg(-0.55) + glockSvg(0.5);
@@ -64,11 +65,11 @@ export function seatSvg({ stage, seats, parts, ringers, interactive = false, com
   const lead = percLead(seats, parts);
   const seat = (s, i) => {
     const pt = partOf.get(s.part); const sec = pt?.section || guessSection(pt?.name || s.inst) || '';
-    const L = lead[i], at = s, perc = isPercPart(pt);
+    const L = lead[i], at = s, perc = isPercPart(pt) || (isExtra(s) && !!seatFootprint(s) && !['zheng', 'yangqin', 'keys'].includes(seatFootprint(s).kind));
     const name = seatLabel(s.k, ringers, s) || (isExtra(s) ? '（未填）' : '');
     const inst = isExtra(s) ? (s.inst || '') : (pt?.name || '');
     // 譜架：座位前方（朝指揮）STAND_AHEAD 公尺的一條短線
-    const ang = standAngle({ ...s, x: at.x, y: at.y }, c), fp = instFootprint(pt?.name || s.inst);
+    const ang = standAngle({ ...s, x: at.x, y: at.y }, c), fp = seatFootprint(s, pt?.name);
     const out = !onStage(stage, at.x, at.y);
     // 打擊的樂器名稱寫在樂器上（不寫在人頭上）
     const r = (ang * Math.PI) / 180, ic = fp ? instCenter(fp) : 0;
@@ -173,17 +174,20 @@ route('/pieces/:id/seating', async ({ id }) => {
       fields: [
         { name: 'inst', label: '樂器', value: cur?.inst || '', required: true, placeholder: '例：揚琴、定音鼓、鍵盤' },
         { name: 'name', label: '名字（選填）', value: cur?.name || '', placeholder: '例：王小明、外聘老師' },
+        { name: 'shape', label: '形狀', type: 'select', value: cur?.shape || '',
+          options: [['', '依樂器名稱自動判斷'], ['none', '一般（只有人＋譜架）'], ...Object.entries(INST_SHAPES).map(([k, v]) => [k, v[0]])],
+          hint: '樂器名稱打「定音鼓」「古箏」這類，會自動畫出形狀；認不出來的再從這裡選' },
       ],
     });
     if (!v) return;
     if (v.__danger) { seats.splice(i, 1); sel = -1; }
-    else if (cur) seats[i] = { ...cur, inst: v.inst, name: v.name };
+    else if (cur) { seats[i] = { ...cur, inst: v.inst, name: v.name, shape: v.shape || undefined }; if (!v.shape) delete seats[i].shape; }
     else {
       // 放在後排中央附近的空位
       const spots = [];
       for (let y = Math.min(st.d - 0.6, 3); y <= st.d - 0.6; y += 0.6) for (let x = 0; x <= st.w / 2 - 0.5; x += 0.6) spots.push([x, y], [-x, y]);
       const free = spots.find(([x, y]) => !seats.some((q) => Math.hypot(q.x - x, q.y - y) < 1.0)) || [0, st.d / 2];
-      seats.push({ k: 'x:' + Math.random().toString(36).slice(2, 10), part: null, inst: v.inst, name: v.name, x: free[0], y: free[1] });
+      seats.push({ k: 'x:' + Math.random().toString(36).slice(2, 10), part: null, inst: v.inst, name: v.name, ...(v.shape ? { shape: v.shape } : {}), x: free[0], y: free[1] });
     }
     dirty = true; draw();
   };
@@ -225,7 +229,7 @@ route('/pieces/:id/seating', async ({ id }) => {
       let best = -1, bd = 0.45;  // 只認按在圓圈（或樂器）上的，按旁邊空白不會抓到人
       seats.forEach((q, i) => {
         if (vis(i) !== 'on') return;
-        const f = instFootprint(pts.find((p) => p.id === q.part)?.name || q.inst);
+        const f = seatFootprint(q, pts.find((p) => p.id === q.part)?.name);
         let dd = Math.hypot(q.x - x, q.y - y);
         if (f) { const r = (standAngle(q, conductorAt()) * Math.PI) / 180, ic = f.kind === 'timpani' ? 0.9 : f.kind === 'paigu' ? 0.68 : 0.42 + f.d / 2; dd = Math.min(dd, Math.hypot(q.x + Math.cos(r) * ic - x, q.y - Math.sin(r) * ic - y) + 0.15); }
         if (dd < bd) { bd = dd; best = i; }

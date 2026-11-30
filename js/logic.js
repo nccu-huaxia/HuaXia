@@ -381,8 +381,18 @@ export function percLead(seats, parts) {
   return out;  // 每個位置：-1＝人坐這裡；其他數字＝只畫樂器（人坐在那個位置）
 }
 // 樂器佔的地方（公尺；w＝左右寬、d＝人前方的深度），一般樂器回傳 null（只算人＋譜架）
+// 手動新增樂器時可以挑的形狀（kind → 名稱、大小）
+export const INST_SHAPES = {
+  zheng: ['古箏', 1.65, 0.4], yangqin: ['揚琴', 1.2, 0.5], timpani: ['定音鼓（四顆）', 2.4, 1.3], paigu: ['排鼓', 1.2, 0.6],
+  drum: ['大鼓', 0.9, 0.9], snare: ['小鼓', 0.6, 0.6], gong: ['鑼', 1.0, 0.5], cymbal: ['鈸', 0.6, 0.45],
+  yunluo: ['雲鑼', 0.7, 0.5], glock: ['鋼片琴', 0.9, 0.45], table: ['打擊桌（小樂器）', 1.2, 0.6], keys: ['鍵盤', 1.4, 0.45],
+};
+const shapeOf = (k) => { const v = INST_SHAPES[k]; return v ? { kind: k === 'snare' ? 'drum' : k, w: v[1], d: v[2] } : null; };
+// 座位上的樂器形狀：手動選的形狀（shape）優先，'none' 是只畫譜架；沒選就依名稱判斷
+export function seatFootprint(s, partName = '') { if (s?.shape === 'none') return null; return shapeOf(s?.shape) || instFootprint(partName || s?.inst); }
 export function instFootprint(name) {
   const n = String(name || '');
+  if (/鍵盤|鋼琴|keyboard|piano/i.test(n)) return { kind: 'keys', w: 1.4, d: 0.45 };
   if (/箏/.test(n)) return { kind: 'zheng', w: 1.65, d: 0.4 };
   if (/揚琴|洋琴/.test(n)) return { kind: 'yangqin', w: 1.2, d: 0.5 };
   if (/定音鼓/.test(n)) return { kind: 'timpani', w: 2.4, d: 1.3 };
