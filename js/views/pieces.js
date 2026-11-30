@@ -1,6 +1,6 @@
 import { secsOf, mySecs } from '../core.js';
 import { sb, state, me, route, go, esc, run, toast, formDialog, pageHead, empty, chipPerson, activePeople, nameOf, render, $, $$, DEMO, sectionChip, armDelete } from '../core.js';
-import { parseLineupRows, matchPerson, guessPieces, findPartByName, cleanName, shortageOf, pieceShortage, divisiOf, parentChoices, divisiMovePlan, deleteCounts, SECTIONS, guessSection, autoSeat, reconcileSeats, STAGES, parseNeeded, matchPart, partNameFromFile } from '../logic.js';
+import { parseLineupRows, splitNames, matchPerson, guessPieces, findPartByName, cleanName, shortageOf, pieceShortage, divisiOf, parentChoices, divisiMovePlan, deleteCounts, SECTIONS, guessSection, autoSeat, reconcileSeats, STAGES, parseNeeded, matchPart, partNameFromFile } from '../logic.js';
 import { seatSvg } from './seating.js';
 
 async function loadAll(pieceId = null) {
@@ -114,13 +114,19 @@ async function assign(part, asg, ringers) {
     fields: [{ name: 'who', label: `需要 ${part.needed} 人`, type: 'checks', full: true,
       value: cur.filter((a) => !a.guest_name).map((a) => a.user_id || 'r:' + a.ringer_id), options: [...people, ...rs],
       hint: '依組別分區；槍手註冊帳號後會出現在他的組別裡，還沒註冊的列在最後。' },
-      ...(cur.some((a) => a.guest_name) ? [{ type: 'note', text: `另外還有還沒加入網站的：${cur.filter((a) => a.guest_name).map((a) => a.guest_name).join('、')}（從 Excel 匯入，這裡不會動到；要改請重新匯入）` }] : [])],
+      { name: 'guests', label: '還沒註冊網站的人', type: 'textarea', rows: 2, full: true,
+        value: cur.filter((a) => a.guest_name).map((a) => a.guest_name).join('、'),
+        hint: '直接打名字，多個人用「、」或逗號隔開。名字跟網站上的人一樣時會自動接上他的帳號。' }],
   });
   if (!v) return;
+  const all = [...state.people.values()].filter((p) => p.status === 'active');
+  const rows = v.who.map((x) => x.startsWith('r:') ? { part_id: part.id, ringer_id: x.slice(2) } : { part_id: part.id, user_id: x });
+  for (const n of splitNames(v.guests || '')) {
+    const row = { part_id: part.id, ...matchPerson(n, all, ringers) };
+    if (!rows.some((r) => (r.user_id && r.user_id === row.user_id) || (r.ringer_id && r.ringer_id === row.ringer_id) || (r.guest_name && r.guest_name === row.guest_name))) rows.push(row);
+  }
   await run(async () => {
-    // 還沒加入網站的人（從 Excel 匯入的名字）這裡不會動到
-    const d = await sb.from('part_assignments').delete().eq('part_id', part.id).is('guest_name', null); if (d.error) return d;
-    const rows = v.who.map((x) => x.startsWith('r:') ? { part_id: part.id, ringer_id: x.slice(2) } : { part_id: part.id, user_id: x });
+    const d = await sb.from('part_assignments').delete().eq('part_id', part.id); if (d.error) return d;
     return rows.length ? sb.from('part_assignments').insert(rows) : d;
   }, '已更新編制');
   render();
