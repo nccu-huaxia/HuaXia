@@ -586,6 +586,12 @@ export function copySeats(srcSeats, srcParts, dstParts, dstAsg) {
   return { seats: out, placed: out.filter((s) => !String(s.k).startsWith('x:')).length, total: want.length };
 }
 
+// 打擊樂器「是不是同一樣」：鈸＝拔、雲鑼＝云鑼，括號裡的備註不算，有鋼片琴就算鋼片琴（例：「云鑼（鋼片琴）」＝鋼片琴）
+export function percKey(name) {
+  const raw = String(name || '');
+  if (/鋼片|鐘琴|鐵琴|glock/i.test(raw)) return '鋼片琴';
+  return canonInst(raw, true).replace(/[鈸钹]/g, '拔').replace(/雲/g, '云').replace(/[（(].*$/, '');
+}
 // 大團打擊樂器的位置整場固定：位置跟著「樂器」（聲部名稱），不跟著人。
 // percLayout：從各首的座位表整理出每樣打擊樂器的位置（越新儲存的那首優先）
 export function percLayout(charts, parts) {
@@ -594,7 +600,7 @@ export function percLayout(charts, parts) {
     const mine = new Map();
     for (const s of c.seats || []) {
       const pt = byId.get(s.part); if (!isPercPart(pt)) continue;
-      const k = normPart(pt.name); if (!mine.has(k)) mine.set(k, []);
+      const k = percKey(pt.name); if (!mine.has(k)) mine.set(k, []);
       mine.get(k).push({ x: s.x, y: s.y, ...(typeof s.rot === 'number' ? { rot: s.rot } : {}), name: pt.name });
     }
     for (const [k, v] of mine) if (!out.has(k)) out.set(k, v);
@@ -607,7 +613,7 @@ export function applyPercLayout(seats, parts, layout) {
   let changed = false;
   const next = seats.map((s) => {
     const pt = byId.get(s.part); if (!isPercPart(pt)) return s;
-    const k = normPart(pt.name), list = layout.get(k), n = used.get(k) || 0;
+    const k = percKey(pt.name), list = layout.get(k), n = used.get(k) || 0;
     if (!list || n >= list.length) return s;
     used.set(k, n + 1);
     const L = list[n], t = { ...s, x: L.x, y: L.y };
@@ -620,6 +626,6 @@ export function applyPercLayout(seats, parts, layout) {
 
 // 這首沒有、但其他「打擊位置一樣」的曲目有的打擊樂器：還是擺在台上，座位表淡淡地畫出來
 export function percGhosts(layout, parts) {
-  const have = new Set(parts.filter(isPercPart).map((p) => normPart(p.name)));
+  const have = new Set(parts.filter(isPercPart).map((p) => percKey(p.name)));
   return [...layout].filter(([k]) => !have.has(k)).flatMap(([, list]) => list);
 }

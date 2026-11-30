@@ -381,3 +381,14 @@ test('大團打擊樂器整場位置固定：跟著樂器（聲部名稱），�
   const { percGhosts } = await import('../js/logic.js');
   assert.deepEqual(percGhosts(lay, [{ id: 'b1', name: '定音鼓' }]).map((g) => g.name), ['小拔']);   // 這首沒有小拔，但台上還有
 });
+
+test('打擊同一樣樂器的不同寫法：吊鈸＝吊拔、云鑼（鋼片琴）＝鋼片琴', async () => {
+  const { percKey } = await import('../js/logic.js');
+  assert.equal(percKey('吊鈸'), percKey('吊拔'));
+  assert.equal(percKey('西洋鈸'), percKey('西洋拔'));
+  assert.equal(percKey('云鑼（鋼片琴'), percKey('鋼片琴'));
+  assert.equal(percKey('云鑼（鋼片琴）'), percKey('鋼片琴'));
+  assert.equal(percKey('雲鑼'), percKey('云鑼'));
+  assert.notEqual(percKey('小拔'), percKey('吊拔'));
+  assert.notEqual(percKey('大軍鼓'), percKey('小軍鼓'));
+});
