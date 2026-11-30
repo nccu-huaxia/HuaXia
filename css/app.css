@@ -516,7 +516,9 @@ input.pick { width: 18px; height: 18px; margin: 0; accent-color: var(--accent); 
 .seat-svg .seat .nm { font-size: 0.17px; text-anchor: middle; fill: var(--ink); font-weight: 600; }
 .seat-svg.compact .seat .nm { font-size: 0.22px; }
 .seat-svg .seat .pt { font-size: 0.14px; text-anchor: middle; fill: var(--muted); }
-.seat-svg .seat.drag { cursor: grab; touch-action: none; }
+.seat-svg .seat.drag { cursor: grab; touch-action: manipulation; }
+.seat-svg { -webkit-touch-callout: none; }
+.seat-svg .seat.hold circle { fill: color-mix(in srgb, var(--c) 30%, var(--surface)); transition: fill .35s; }
 .seat-svg .stand .rot { pointer-events: all; }
 .seat-svg .seat.on { cursor: grabbing; } .seat-svg .seat.on circle { fill: var(--c); } .seat-svg .seat.on .nm { fill: var(--surface); }
 .seat-preview { display: block; border: 1px solid var(--line); border-radius: var(--r); overflow: hidden; }
@@ -699,7 +701,7 @@ input[type="date"]::-webkit-date-and-time-value, input[type="time"]::-webkit-dat
 .seat-filt .chip-btn.done::after { content: '✓'; font-size: 12px; opacity: 0.8; }
 .seat-filt-hint { margin: 0 0 6px; }
 .seat-svg .seat.dim, .seat-svg .seat-u.dim { opacity: 0.35; pointer-events: none; }
-.seat-svg .seat-u.drag { cursor: grab; touch-action: none; }
+.seat-svg .seat-u.drag { cursor: grab; touch-action: manipulation; }
 .seat-remote { margin: 0 0 8px; padding: 10px 12px; border: 1px solid var(--bad); border-radius: var(--r); background: color-mix(in srgb, var(--bad) 8%, var(--surface)); display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .seat-remote[hidden] { display: none; }
 .seat-zoom { margin-left: auto; display: inline-flex; gap: 6px; }

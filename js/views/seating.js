@@ -207,6 +207,7 @@ route('/pieces/:id/seating', async ({ id }) => {
     if (canEdit) bindDrag();
   };
 
+  let dragging = false;
   const bindDrag = () => {
     const svg = $('#seat-box svg');
     const toSvg = (ev) => { const pt = svg.createSVGPoint(); pt.x = ev.clientX; pt.y = ev.clientY; return pt.matrixTransform(svg.getScreenCTM().inverse()); };
@@ -241,13 +242,26 @@ route('/pieces/:id/seating', async ({ id }) => {
       }
       const i = pick(x0, y0);
       if (i < 0) return;  // 按到空白處：讓手機可以捲動
-      e.preventDefault(); svg.setPointerCapture(e.pointerId);
-      const mates = $$(`#seat-box [data-i="${i}"]`); mates.forEach((m) => m.classList.add('on'));
+      // 防呆：要「長按」一下才能拖（約 0.35 秒，圓圈變色、手機會震一下）；直接滑過去只會捲動畫面，點一下是選取
+      if (e.pointerType === 'mouse') e.preventDefault();
+      const mates = $$(`#seat-box [data-i="${i}"]`);
       const ox = seats[i].x - x0, oy = seats[i].y - y0;  // 手指跟圓心的差距，拖的時候保持
-      let moved = false; const sx0 = e.clientX, sy0 = e.clientY;
+      const sx0 = e.clientX, sy0 = e.clientY;
+      let armed = false, gone = false;
+      mates.forEach((m) => m.classList.add('hold'));
+      const timer = setTimeout(() => {
+        if (gone) return;
+        armed = true; dragging = true;
+        try { svg.setPointerCapture(e.pointerId); } catch { }
+        mates.forEach((m) => { m.classList.remove('hold'); m.classList.add('on'); });
+        navigator.vibrate?.(15);
+      }, 350);
       const move = (ev) => {
-        if (!moved && Math.hypot(ev.clientX - sx0, ev.clientY - sy0) < 8) return;
-        moved = true;
+        if (!armed) {
+          // 還沒長按完就移動：當作捲動或不小心滑到，不拖
+          if (Math.hypot(ev.clientX - sx0, ev.clientY - sy0) > 8) { cancel(); }
+          return;
+        }
         const q = toSvg(ev);
         const x = Math.max(-st.w / 2 + 0.3, Math.min(st.w / 2 - 0.3, Math.round((q.x + ox) * 20) / 20));
         const y = Math.max(0.3, Math.min(st.d - 0.3, Math.round((st.d - q.y + oy) * 20) / 20));
@@ -255,12 +269,17 @@ route('/pieces/:id/seating', async ({ id }) => {
         for (const m of mates) { m.setAttribute('transform', `translate(${x} ${st.d - y})`); m.classList.toggle('out', !onStage(st, x, y)); }
         mark();
       };
+      const off = () => { gone = true; clearTimeout(timer); dragging = false; svg.removeEventListener('pointermove', move); svg.removeEventListener('pointerup', up); svg.removeEventListener('pointercancel', cancel); mates.forEach((m) => m.classList.remove('hold', 'on')); };
+      const cancel = () => { const was = armed; off(); if (was) draw(); };
       const up = (ev) => {
-        svg.removeEventListener('pointermove', move); svg.removeEventListener('pointerup', up); svg.removeEventListener('pointercancel', up);
-        sel = i; draw();  // 點一下或拖完：選取這個位置，可以轉方向
+        const tap = !armed && Math.hypot(ev.clientX - sx0, ev.clientY - sy0) <= 8;
+        const was = armed; off();
+        if (was || tap) { sel = i; draw(); }  // 點一下或拖完：選取這個位置，可以轉方向
       };
-      svg.addEventListener('pointermove', move); svg.addEventListener('pointerup', up); svg.addEventListener('pointercancel', up);
+      svg.addEventListener('pointermove', move); svg.addEventListener('pointerup', up); svg.addEventListener('pointercancel', cancel);
     });
+    // 長按開始拖之後，手指移動不要捲動畫面
+    svg.addEventListener('touchmove', (e) => { if (dragging) e.preventDefault(); }, { passive: false });
   };
 
   setTimeout(() => {
@@ -368,7 +387,7 @@ route('/pieces/:id/seating', async ({ id }) => {
       <label class="st-custom">寬（公尺）<input id="st-w" type="number" min="4" max="30" step="0.5" value="${st.w}"></label>
       <label class="st-custom">深（公尺）<input id="st-d" type="number" min="3" max="20" step="0.5" value="${st.d}"></label>
       <label>排法<select id="st-style">${styleOpts}</select></label>
-      <span class="small muted">拖曳圓點調整位置；圓點前的短線是譜架（每個位置連譜架約 1.1 × 1.3 公尺）；點一下選取，再按「左轉／右轉」或拖他的譜架那條線轉方向；虛線圈是還沒加入網站或手動加的人。換舞台或排法會重新排位。</span></div>
+      <span class="small muted"><b>長按</b>圓點約半秒（圓圈變色）再拖，才會移動；圓點前的短線是譜架（每個位置連譜架約 1.1 × 1.3 公尺）；點一下選取，再按「左轉／右轉」或拖他的譜架那條線轉方向；虛線圈是還沒加入網站或手動加的人。換舞台或排法會重新排位。</span></div>
     <div id="seat-sel" class="seat-sel no-print" hidden><b id="sel-name"></b>
       <button class="btn sm" id="sel-l" title="逆時針轉 15 度">⟲ 左轉</button><button class="btn sm" id="sel-r" title="順時針轉 15 度">右轉 ⟳</button>
       <button class="btn sm ghost" id="sel-reset">朝指揮</button><button class="btn sm ghost" id="sel-here" title="打擊同一個人負責好幾樣樂器時，人畫在哪一樣旁邊">人坐這裡</button><button class="btn sm ghost" id="sel-edit">修改／刪除</button><button class="btn sm ghost" id="sel-x">完成</button></div>` : ''}
