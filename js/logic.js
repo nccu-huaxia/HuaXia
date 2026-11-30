@@ -422,11 +422,25 @@ export function guessPieces(sheetName, pieces) {
 }
 
 // 匯入時樂器對到聲部：只對可以排人的（沒有分部的）聲部；名稱一樣優先，再來是互相包含（取最像的）
+// 樂器的不同叫法當成同一個：革胡＝大提琴＝cello、倍革胡＝低音大提琴＝bass、高音笙＝高笙、高嗩＝高音嗩吶…
+const INST_ALIAS = [
+  [/^(倍革胡|低音大提琴|倍大提琴|低音提琴|contrabass|doublebass|bass)/, 'bass'],
+  [/^(革胡|大提琴|cello)/, 'cello'],
+  [/^洋琴/, '揚琴'], [/^箏/, '古箏'],
+];
+export function canonInst(s, dropNote = false) {
+  let t = String(s || '');
+  if (dropNote) t = t.replace(/[（(][^）)]*[）)]/g, '');
+  t = normPart(t);
+  for (const [re, to] of INST_ALIAS) t = t.replace(re, to);
+  return t.replace(/嗩吶/g, '嗩').replace(/(次中|高|中|低)音/g, '$1');
+}
 export function findPartByName(inst, parts) {
   const leaf = parts.filter((p) => !parts.some((x) => x.parent_id === p.id));
   const f = normPart(inst);
   if (!f) return null;
-  const label = (p) => normPart(p.parent_id ? (parts.find((x) => x.id === p.parent_id)?.name || '') + p.name : p.name);
-  // 只認完全一樣的名稱：「大提琴」和「低音大提琴」是不同樂器
-  return leaf.find((p) => normPart(p.name) === f) || leaf.find((p) => label(p) === f) || null;
+  const full = (p) => p.parent_id ? (parts.find((x) => x.id === p.parent_id)?.name || '') + p.name : p.name;
+  const by = (fn) => { const k = fn(inst); return k ? leaf.find((p) => fn(p.name) === k || fn(full(p)) === k) : null; };
+  // 先找名稱完全一樣的，再找別名一樣的，最後忽略括號裡的備註（「梆笛I(第三樂章口笛)」＝「梆笛I」）
+  return by(normPart) || by((x) => canonInst(x)) || by((x) => canonInst(x, true)) || null;
 }

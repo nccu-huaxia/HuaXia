@@ -455,18 +455,23 @@ route('/lineup', async () => {
       render();
     });
   });
+  // 總覽只列有排人的樂器（＝匯入的編制表）；完全沒排人的曲目收在最後一行
+  const filled = (pt) => asg.some((a) => a.part_id === pt.id) || parts.some((k) => k.parent_id === pt.id && asg.some((a) => a.part_id === k.id));
+  const hasAny = (pc) => parts.some((x) => x.piece_id === pc.id && asg.some((a) => a.part_id === x.id));
   const block = (pc) => {
-    const pts = parts.filter((x) => x.piece_id === pc.id && !x.parent_id);
-    const kids = (pt) => parts.filter((x) => x.parent_id === pt.id);
-    const names = (pt) => asg.filter((a) => a.part_id === pt.id).map((a) => a.guest_name ? `<span class="guest-n" title="還沒加入網站">${esc(plainName(a, ringers))}</span>` : esc(plainName(a, ringers))).join('、') || '<span class="muted small">尚未排人</span>';
-    const row = (pt, sub = false) => `<tr class="${sub ? 'sub' : ''}"><th>${sub ? '└ ' : ''}${esc(pt.name)}</th><td>${names(pt)}</td></tr>`;
+    const pts = parts.filter((x) => x.piece_id === pc.id && !x.parent_id && filled(x));
+    const kids = (pt) => parts.filter((x) => x.parent_id === pt.id && asg.some((a) => a.part_id === x.id));
+    const names = (pt) => asg.filter((a) => a.part_id === pt.id).map((a) => a.guest_name ? `<span class="guest-n" title="還沒加入網站">${esc(plainName(a, ringers))}</span>` : esc(plainName(a, ringers))).join('、');
+    const row = (pt) => `<tr><th>${esc(pt.name)}</th><td>${names(pt)}</td></tr>`;
     return `<section class="card lineup-piece"><div class="card-head"><h2><a href="#/pieces/${pc.id}">${esc(pc.title)}</a></h2>
         <a class="btn sm no-print" href="#/pieces/${pc.id}/seating">座位表</a></div>
-      ${pts.length ? `<table class="lineup-t"><tbody>${pts.map((pt) => (kids(pt).length ? kids(pt).map((k) => row({ ...k, name: pt.name + ' ' + k.name })).join('') : row(pt))).join('')}</tbody></table>` : '<p class="muted small">還沒有設定聲部。</p>'}</section>`;
+      <table class="lineup-t"><tbody>${pts.map((pt) => (kids(pt).length ? kids(pt).map((k) => row({ ...k, name: pt.name + ' ' + k.name })).join('') : row(pt))).join('')}</tbody></table></section>`;
   };
   const group = (ens, label) => {
-    const list = live.filter((pc) => (pc.ensemble || 'tutti') === ens);
-    return list.length ? `<h2 class="section-h">${label}（${list.length} 首）</h2><div class="lineup-grid">${list.map(block).join('')}</div>` : '';
+    const list = live.filter((pc) => (pc.ensemble || 'tutti') === ens), done = list.filter(hasAny), rest = list.filter((pc) => !hasAny(pc));
+    if (!list.length) return '';
+    return `<h2 class="section-h">${label}（${done.length} 首）</h2>${done.length ? `<div class="lineup-grid">${done.map(block).join('')}</div>` : ''}` +
+      (rest.length ? `<p class="small muted no-print">還沒排編制：${rest.map((pc) => `<a href="#/pieces/${pc.id}">${esc(pc.title)}</a>`).join('、')}</p>` : '');
   };
   const actions = `${p.officer ? '<label class="btn no-print">匯入 Excel<input type="file" id="imp-file" accept=".xlsx,.xls,.csv" hidden></label>' : ''}<button class="btn no-print" id="lineup-print">列印</button>`;
   return `<a class="back no-print" href="#/pieces">← 樂譜與編制</a>` +
