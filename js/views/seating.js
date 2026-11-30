@@ -1,6 +1,6 @@
 // 座位表：依編制自動排位，拖曳微調；可以手動加樂器（打名字）；大團／絲竹可以一首一首往下排；幹部與組長可以儲存
 import { sb, state, route, go, esc, run, toast, empty, nameOf, formDialog, $, $$ } from '../core.js';
-import { byTitle, stageShape, onStage, STAGES, SEAT_STYLES, SECTIONS, autoSeat, reconcileSeats, conductorAt, guessSection, STAND_AHEAD } from '../logic.js';
+import { byTitle, stageShape, onStage, instFootprint, STAGES, SEAT_STYLES, SECTIONS, autoSeat, reconcileSeats, conductorAt, guessSection, STAND_AHEAD } from '../logic.js';
 
 export const ENSEMBLE = { tutti: '大團', sizhu: '絲竹' };
 const isExtra = (s) => String(s.k).startsWith('x:');
@@ -19,9 +19,26 @@ export function seatLabel(k, ringers, s = null) {
 }
 
 // 畫出座位表（預覽與編輯共用）
-const standSvg = (ang, interactive) => {
-  const r = (ang * Math.PI) / 180, sx = Math.cos(r) * STAND_AHEAD, sy = Math.sin(r) * STAND_AHEAD;
-  return `<g class="stand" transform="translate(${sx.toFixed(3)} ${sy.toFixed(3)}) rotate(${ang.toFixed(1)})"><line x1="0" y1="-0.22" x2="0" y2="0.22" />${interactive ? '<rect class="rot" x="-0.18" y="-0.32" width="0.36" height="0.64" />' : ''}</g>`;
+// 樂器的俯視圖（朝 +x 方向演奏，人在原點）：古箏、揚琴、打擊樂器比一般人佔更多地方
+const X0 = 0.42;
+function instShape(f) {
+  if (!f) return '';
+  const fx = (n) => n.toFixed(2);
+  switch (f.kind) {
+    case 'zheng': return `<rect class="ins" x="${X0}" y="-1.25" width="${f.d}" height="${f.w}" rx="0.12" /><line class="ins-l" x1="${fx(X0 + 0.08)}" y1="-1.1" x2="${fx(X0 + f.d - 0.08)}" y2="0.25" />`;
+    case 'yangqin': return `<polygon class="ins" points="${X0},${-f.w / 2} ${X0},${f.w / 2} ${fx(X0 + f.d)},${fx(f.w / 2 - 0.15)} ${fx(X0 + f.d)},${fx(-f.w / 2 + 0.15)}" />`;
+    case 'timpani': return [-0.36, 0.36].map((y) => `<circle class="ins" cx="${fx(X0 + 0.33)}" cy="${y}" r="0.32" />`).join('');
+    case 'paigu': return [[-0.42, 0.42], [-0.21, 0.25], [0, 0.18], [0.21, 0.25], [0.42, 0.42]].map(([y, x]) => `<circle class="ins" cx="${fx(X0 + x)}" cy="${y}" r="0.13" />`).join('');
+    case 'drum': return `<circle class="ins" cx="${fx(X0 + f.d / 2)}" cy="0" r="${fx(f.d / 2)}" />`;
+    case 'gong': return `<line class="ins-l frame" x1="${fx(X0 + 0.25)}" y1="-0.5" x2="${fx(X0 + 0.25)}" y2="0.5" /><ellipse class="ins" cx="${fx(X0 + 0.25)}" cy="0" rx="0.07" ry="0.38" />`;
+    case 'cymbal': return `<circle class="ins" cx="${fx(X0 + 0.22)}" cy="0" r="0.22" /><circle class="ins-l" cx="${fx(X0 + 0.22)}" cy="0" r="0.04" />`;
+    default: return `<rect class="ins" x="${X0}" y="${-f.w / 2}" width="${f.d}" height="${f.w}" rx="0.05" />`;
+  }
+}
+// 譜架（或樂器＋譜架）：整組依方向旋轉；拖靠外側的把手可以轉
+const standSvg = (ang, interactive, f = null) => {
+  const sx = f ? X0 + f.d + 0.12 : STAND_AHEAD;
+  return `<g class="stand" transform="rotate(${ang.toFixed(1)})">${instShape(f)}<line x1="${sx.toFixed(2)}" y1="-0.22" x2="${sx.toFixed(2)}" y2="0.22" />${interactive ? `<rect class="rot" x="${(sx - 0.18).toFixed(2)}" y="-0.32" width="0.36" height="0.64" />` : ''}</g>`;
 };
 export function seatSvg({ stage, seats, parts, ringers, interactive = false, compact = false, sel = -1 }) {
   const w = stage.w, d = stage.d, pad = 0.6;
@@ -36,11 +53,11 @@ export function seatSvg({ stage, seats, parts, ringers, interactive = false, com
     const name = seatLabel(s.k, ringers, s) || (isExtra(s) ? '（未填）' : '');
     const inst = isExtra(s) ? (s.inst || '') : (pt?.name || '');
     // 譜架：座位前方（朝指揮）STAND_AHEAD 公尺的一條短線
-    const ang = standAngle(s, c);
+    const ang = standAngle(s, c), fp = instFootprint(pt?.name || s.inst);
     const out = !onStage(stage, s.x, s.y);
     return `<g class="seat ${interactive ? 'drag' : ''} ${isExtra(s) || isGuest(s) ? 'extra' : ''} ${sel === i ? 'sel' : ''} ${out ? 'out' : ''}" data-i="${i}" transform="translate(${s.x} ${Y(s.y)})" style="--c: var(${SEC_VAR[sec] || '--muted'})">
       <title>${esc(name)}・${esc(inst)}${isGuest(s) ? '（還沒加入網站）' : ''}${out ? '・超出舞台' : ''}</title>
-      ${standSvg(ang, interactive)}
+      ${standSvg(ang, interactive, fp)}
       <circle r="0.36" /><text class="nm" y="0.06">${esc(compact ? shortName(name) : name.slice(0, 4))}</text>
       ${compact ? '' : `<text class="pt" y="-0.46">${esc(inst.slice(0, 5))}</text>`}</g>`;
   };
@@ -149,21 +166,21 @@ route('/pieces/:id/seating', async ({ id }) => {
     const svg = $('#seat-box svg');
     const toSvg = (ev) => { const pt = svg.createSVGPoint(); pt.x = ev.clientX; pt.y = ev.clientY; return pt.matrixTransform(svg.getScreenCTM().inverse()); };
     // 拖譜架（短線）：轉方向，每 5 度一格
-    $$('#seat-box .seat .stand').forEach((h) => {
-      h.addEventListener('pointerdown', (e) => {
-        e.preventDefault(); e.stopPropagation(); h.setPointerCapture(e.pointerId);
+    $$('#seat-box .seat .stand .rot').forEach((hd) => {
+      const h = hd.closest('.stand');
+      hd.addEventListener('pointerdown', (e) => {
+        e.preventDefault(); e.stopPropagation(); hd.setPointerCapture(e.pointerId);
         const g = h.closest('.seat'), i = +g.dataset.i;
         sel = i; $$('#seat-box .seat.sel').forEach((x) => x.classList.remove('sel')); g.classList.add('sel');
         const move = (ev) => {
           const q = toSvg(ev), s = seats[i];
           const a = Math.round(((Math.atan2(q.y - (st.d - s.y), q.x - s.x) * 180) / Math.PI) / 5) * 5;
           s.rot = ((a % 360) + 360) % 360;
-          const r = (s.rot * Math.PI) / 180;
-          h.setAttribute('transform', `translate(${(Math.cos(r) * STAND_AHEAD).toFixed(3)} ${(Math.sin(r) * STAND_AHEAD).toFixed(3)}) rotate(${s.rot})`);
+          h.setAttribute('transform', `rotate(${s.rot})`);
           if (!dirty) { dirty = true; $('#seat-state').textContent = '尚未儲存'; }
         };
-        const up = () => { h.removeEventListener('pointermove', move); h.removeEventListener('pointerup', up); h.removeEventListener('pointercancel', up); draw(); };
-        h.addEventListener('pointermove', move); h.addEventListener('pointerup', up); h.addEventListener('pointercancel', up);
+        const up = () => { hd.removeEventListener('pointermove', move); hd.removeEventListener('pointerup', up); hd.removeEventListener('pointercancel', up); draw(); };
+        hd.addEventListener('pointermove', move); hd.addEventListener('pointerup', up); hd.addEventListener('pointercancel', up);
       });
     });
     $$('#seat-box .seat').forEach((g) => {

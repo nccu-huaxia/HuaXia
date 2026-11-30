@@ -219,11 +219,11 @@ export function kindsDefaults(kinds, section) {
 
 // 依檔名／聲部名稱猜組別（批次上傳樂譜用）；回傳 '總譜'、組別名稱或 null（猜不到）
 const SECTION_KEYS = [
-  ['吹管', ['笛', '笙', '嗩吶', '唢呐', '管子', '簫', '箫', '巴烏', '葫蘆絲', 'dizi', 'sheng', 'suona', 'flute']],
+  ['吹管', ['笛', '笙', '嗩', '唢', '管子', '簫', '箫', '巴烏', '葫蘆絲', 'dizi', 'sheng', 'suona', 'flute']],
   ['低音', ['大提', '低音提', '倍大提', '低音大提', '革胡', '貝斯', 'cello', 'bass']],
   ['拉弦', ['胡', 'huqin', 'erhu', 'gaohu', 'zhonghu']],
   ['彈撥', ['琵琶', '阮', '柳琴', '揚琴', '扬琴', '箏', '筝', '三弦', '箜篌', 'pipa', 'ruan', 'liuqin', 'yangqin', 'guzheng']],
-  ['打擊', ['打擊', '打击', '鼓', '鑼', '锣', '鈸', '钹', '木魚', '定音', '鐘琴', '鐵琴', '木琴', '鈴', '梆子', '板', 'perc', 'timp', 'drum']],
+  ['打擊', ['打擊', '打击', '鼓', '鑼', '锣', '鈸', '钹', '吊拔', '鐃', '三角鐵', '木魚', '定音', '鐘琴', '鐵琴', '木琴', '鈴', '梆子', '板', 'perc', 'timp', 'drum']],
 ];
 export function guessSection(name, pieceTitle = '') {
   let s = String(name || '').replace(/\.[^.]+$/, '');
@@ -266,48 +266,91 @@ export function autoSeat(parts, asg, stage = {}) {
     }
   }
   const seats = [];
-  const put = (who, x, y) => seats.push({ ...who, x, y });
+  const put = (who, x, y) => seats.push({ k: who.k, part: who.part, x, y });
+  // 每個人佔的寬度：一般 1.1 m；古箏、揚琴、打擊樂器依樂器大小（見 instFootprint）
+  const partName = new Map(parts.map((p) => [p.id, p.name]));
+  const W = (who) => { const f = instFootprint(partName.get(who.part)); return f ? Math.max(SEAT_GAP, f.w + 0.3) : SEAT_GAP; };
+  const D = (who) => instFootprint(partName.get(who.part))?.d || 0;
+  // 一排放幾個人：第一個到最後一個的中心距離不超過 span
+  const take = (q, i, span) => { let n = 1, dist = 0; while (i + n < q.length && dist + (W(q[i + n - 1]) + W(q[i + n])) / 2 <= span + 1e-9) { dist += (W(q[i + n - 1]) + W(q[i + n])) / 2; n++; } return n; };
+  // 一排的人置中排開，回傳每個人中心的位置（從 -總長/2 開始）
+  const centers = (list) => { const tot = list.reduce((t, x, j) => t + (j ? (W(list[j - 1]) + W(x)) / 2 : 0), 0); let c = -tot / 2; return list.map((x, j) => (j ? (c += (W(list[j - 1]) + W(x)) / 2) : c)); };
+  // 打擊排在最後：樂器在人的前方，樂器比譜架深就往後挪
+  const extraDepth = (list) => Math.max(0, ...list.map(D)) > STAND_AHEAD ? Math.max(...list.map(D)) - STAND_AHEAD + 0.1 : 0;
   if (style === 'rows') {
-    const half = Math.max(1, Math.floor((w / 2 - 0.5) / SEAT_GAP));
     let row = 0;
-    const fillHalf = (q, side) => { let i = 0, r = 0; while (i < q.length) { for (let c = 0; c < half && i < q.length; c++, i++) put(q[i], side * (w / 2 - 0.5 - c * SEAT_GAP), 1.6 + r * ROW_GAP); r++; } return r; };
+    const half = Math.max(1, Math.floor((w / 2 - 0.5) / SEAT_GAP));
+    const fillHalf = (q, side) => {
+      let i = 0, r = 0;
+      while (i < q.length) {
+        const n = take(q, i, (half - 1) * SEAT_GAP); let x = w / 2 - 0.5 - (W(q[i]) - SEAT_GAP) / 2;
+        for (let j = 0; j < n; j++, i++) { if (j) x -= (W(q[i - 1]) + W(q[i])) / 2; put(q[i], side * x, 1.6 + r * ROW_GAP); }
+        r++;
+      }
+      return r;
+    };
     row = Math.max(fillHalf(L, -1), fillHalf(R, 1));
-    const full = (q) => { const per = Math.max(1, Math.floor((w - 1) / SEAT_GAP) + 1); for (let i = 0; i < q.length; i += per) { const n = Math.min(per, q.length - i); for (let c = 0; c < n; c++) put(q[i + c], (c - (n - 1) / 2) * SEAT_GAP, 1.6 + row * ROW_GAP); row++; } };
-    full(B); full(P);
+    let y = 1.6 + row * ROW_GAP;
+    const full = (q, back) => {
+      for (let i = 0; i < q.length;) {
+        const n = take(q, i, w - 1), list = q.slice(i, i + n);
+        if (back) y += extraDepth(list);
+        centers(list).forEach((cx, j) => put(list[j], cx, y)); i += n; y += ROW_GAP;
+      }
+    };
+    full(B, false); full(P, true);
   } else {
-    const rad = (deg) => (deg * Math.PI) / 180;
+    const rad = (deg) => (deg * Math.PI) / 180, deg = (r) => (r * 180) / Math.PI;
     const R0 = 1.8, DR = ROW_GAP, A0 = 12, A1 = 168;
     const radius = (i) => R0 + i * DR;
-    const at = (r, deg) => [Math.cos(rad(deg)) * r, CONDUCTOR_Y + Math.sin(rad(deg)) * r];
-    // 半邊：從外側（A1 或 A0）往中央 90° 排
+    const at = (r, a) => [Math.cos(rad(a)) * r, CONDUCTOR_Y + Math.sin(rad(a)) * r];
+    // 半邊：從外側（A1 或 A0）往中央 90° 排；寬的樂器多佔一點弧長
     const fillHalf = (q, left) => {
       let i = 0, row = 0;
       while (i < q.length) {
-        const r = radius(row), step = (SEAT_GAP / r) * 180 / Math.PI;
-        for (let a = left ? A1 : A0; left ? a > 90 + step / 3 : a < 90 - step / 3; a += left ? -step : step) { if (i >= q.length) break; put(q[i++], ...at(r, a)); }
+        const r = radius(row), lim = 90 + deg(SEAT_GAP / r) / 3;
+        let c = 0;  // 從最外側那個位置量過來的弧長（公尺）
+        for (let j = 0; i < q.length; j++, i++) {
+          const ww = W(q[i]);
+          c = j ? c + (W(q[i - 1]) + ww) / 2 : (ww - SEAT_GAP) / 2;
+          const off = deg(c / r), reach = deg((c + (ww - SEAT_GAP) / 2) / r);  // 中心角度、靠中央那一側
+          if (j && A1 - reach <= lim) break;
+          put(q[i], ...at(r, left ? A1 - off : A0 + off));
+        }
         row++;
       }
       return row;
     };
     let row = Math.max(fillHalf(L, true), fillHalf(R, false));
-    let i = 0;
-    while (i < B.length) {
-      const r = radius(row), step = (SEAT_GAP / r) * 180 / Math.PI;
-      const per = Math.max(1, Math.floor((A1 - A0) / step) + 1), n = Math.min(per, B.length - i);
-      for (let c = 0; c < n; c++) put(B[i++], ...at(r, 90 + ((n - 1) / 2 - c) * step));
-      row++;
+    for (let i = 0; i < B.length; row++) {
+      const r = radius(row), n = take(B, i, rad(A1 - A0) * r), list = B.slice(i, i + n);
+      centers(list).forEach((c, j) => put(list[j], ...at(r, 90 - deg(c / r)))); i += n;
     }
-    const backY = CONDUCTOR_Y + radius(row);  // 打擊排在最後一排，跟前排一樣留譜架的空間
-    const per = Math.max(1, Math.floor((w - 1) / SEAT_GAP) + 1);
-    for (let j = 0; j < P.length; j += per) {
-      const n = Math.min(per, P.length - j);
-      for (let c = 0; c < n; c++) put(P[j + c], (c - (n - 1) / 2) * SEAT_GAP, backY + (j / per) * ROW_GAP);
+    let backY = CONDUCTOR_Y + radius(row);  // 打擊排在最後一排，跟前排一樣留譜架的空間
+    for (let j = 0; j < P.length;) {
+      const n = take(P, j, w - 1), list = P.slice(j, j + n);
+      backY += extraDepth(list);
+      centers(list).forEach((cx, k) => put(list[k], cx, backY)); j += n; backY += ROW_GAP;
     }
   }
   // 超出舞台就以指揮為中心等比縮小
   const maxY = Math.max(CONDUCTOR_Y, ...seats.map((s) => s.y)), maxX = Math.max(0.1, ...seats.map((s) => Math.abs(s.x)));
   const f = Math.min(1, (d - 0.5 - CONDUCTOR_Y) / Math.max(0.1, maxY - CONDUCTOR_Y), (w / 2 - 0.45) / maxX);
   return pullOnStage(stage, seats.map((s) => ({ ...s, x: r2(s.x * f), y: r2(CONDUCTOR_Y + (s.y - CONDUCTOR_Y) * f) })));
+}
+// 樂器佔的地方（公尺；w＝左右寬、d＝人前方的深度），一般樂器回傳 null（只算人＋譜架）
+export function instFootprint(name) {
+  const n = String(name || '');
+  if (/箏/.test(n)) return { kind: 'zheng', w: 1.65, d: 0.4 };
+  if (/揚琴|洋琴/.test(n)) return { kind: 'yangqin', w: 1.2, d: 0.5 };
+  if (/定音鼓/.test(n)) return { kind: 'timpani', w: 1.4, d: 0.7 };
+  if (/排鼓/.test(n)) return { kind: 'paigu', w: 1.2, d: 0.6 };
+  if (/大鼓|堂鼓/.test(n)) return { kind: 'drum', w: 0.9, d: 0.9 };
+  if (/鑼/.test(n)) return { kind: 'gong', w: 1.0, d: 0.5 };
+  if (/吊[拔鈸钹]|鈸|鐃|镲|拔/.test(n)) return { kind: 'cymbal', w: 0.6, d: 0.45 };
+  if (/鼓/.test(n)) return { kind: 'drum', w: 0.6, d: 0.6 };
+  if (guessSection(n) === '打擊' || /木魚|三角鐵|梆子|響板|沙鈴|鈴|鐘琴|木琴|打擊/.test(n)) return { kind: 'table', w: 1.2, d: 0.6 };
+  return null;
 }
 export const conductorAt = () => ({ x: 0, y: r2(CONDUCTOR_Y - 0.55) });
 // 不是長方形的舞台（弧形前緣＋梯形）：回傳形狀，長方形的回傳 null

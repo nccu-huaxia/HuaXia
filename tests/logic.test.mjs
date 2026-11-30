@@ -322,3 +322,17 @@ test('藝文中心視聽館的舞台是弧形前緣＋梯形：角落不在台�
   assert.equal(seats.length, 55);
   assert.deepEqual(seats.filter((s) => !onStage(st, s.x, s.y)), []);
 });
+
+test('古箏、揚琴、打擊樂器佔比較大的位置，自動排位會把旁邊的人隔開', async () => {
+  const { instFootprint, autoSeat } = await import('../js/logic.js');
+  assert.equal(instFootprint('古箏').kind, 'zheng');
+  assert.equal(instFootprint('揚琴I').kind, 'yangqin');
+  assert.equal(instFootprint('定音鼓').kind, 'timpani');
+  assert.equal(instFootprint('吊拔').kind, 'cymbal');
+  assert.equal(instFootprint('二胡'), null);
+  const parts = [{ id: 'a', name: '柳琴', sort: 0 }, { id: 'b', name: '古箏', sort: 1 }, { id: 'c', name: '琵琶', sort: 2 }];
+  const asg = parts.map((p) => ({ part_id: p.id, user_id: p.id }));
+  const s = autoSeat(parts, asg, { w: 16, d: 10, style: 'rows' });
+  const [x1, x2, x3] = s.map((q) => q.x);
+  assert.ok(Math.abs(x1 - x2) > 1.3 && Math.abs(x2 - x3) > 1.3);  // 古箏兩邊各多留空間
+});
