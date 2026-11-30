@@ -244,7 +244,9 @@ export const STAGES = {
   custom: { label: '自訂大小', w: 12, d: 8 },
 };
 export const SEAT_STYLES = { arc: '半圓弧形（標準）', rows: '直排（教室）' };
-const SEAT_GAP = 0.95, CONDUCTOR_Y = 1.0;
+// 每個位置連譜架一起算：左右間距 1.1 m、前後排距 1.3 m（椅子＋人＋前方約 0.5 m 的譜架）
+const SEAT_GAP = 1.1, ROW_GAP = 1.3, CONDUCTOR_Y = 1.0;
+export const STAND_AHEAD = 0.5;  // 譜架在座位前方多遠（往指揮方向）
 const r2 = (n) => Math.round(n * 100) / 100;
 
 // 依編制產生座位：拉弦在左前、彈撥在右前（低音接在彈撥後面，落在右後方）、吹管在後排中央、打擊最後一排
@@ -265,13 +267,13 @@ export function autoSeat(parts, asg, stage = {}) {
   if (style === 'rows') {
     const half = Math.max(1, Math.floor((w / 2 - 0.5) / SEAT_GAP));
     let row = 0;
-    const fillHalf = (q, side) => { let i = 0, r = 0; while (i < q.length) { for (let c = 0; c < half && i < q.length; c++, i++) put(q[i], side * (w / 2 - 0.5 - c * SEAT_GAP), 1.6 + r * 1.0); r++; } return r; };
+    const fillHalf = (q, side) => { let i = 0, r = 0; while (i < q.length) { for (let c = 0; c < half && i < q.length; c++, i++) put(q[i], side * (w / 2 - 0.5 - c * SEAT_GAP), 1.6 + r * ROW_GAP); r++; } return r; };
     row = Math.max(fillHalf(L, -1), fillHalf(R, 1));
-    const full = (q) => { const per = Math.max(1, Math.floor((w - 1) / SEAT_GAP) + 1); for (let i = 0; i < q.length; i += per) { const n = Math.min(per, q.length - i); for (let c = 0; c < n; c++) put(q[i + c], (c - (n - 1) / 2) * SEAT_GAP, 1.6 + row * 1.0); row++; } };
+    const full = (q) => { const per = Math.max(1, Math.floor((w - 1) / SEAT_GAP) + 1); for (let i = 0; i < q.length; i += per) { const n = Math.min(per, q.length - i); for (let c = 0; c < n; c++) put(q[i + c], (c - (n - 1) / 2) * SEAT_GAP, 1.6 + row * ROW_GAP); row++; } };
     full(B); full(P);
   } else {
     const rad = (deg) => (deg * Math.PI) / 180;
-    const R0 = 1.6, DR = 1.0, A0 = 12, A1 = 168;
+    const R0 = 1.8, DR = ROW_GAP, A0 = 12, A1 = 168;
     const radius = (i) => R0 + i * DR;
     const at = (r, deg) => [Math.cos(rad(deg)) * r, CONDUCTOR_Y + Math.sin(rad(deg)) * r];
     // 半邊：從外側（A1 或 A0）往中央 90° 排
@@ -292,11 +294,11 @@ export function autoSeat(parts, asg, stage = {}) {
       for (let c = 0; c < n; c++) put(B[i++], ...at(r, 90 + ((n - 1) / 2 - c) * step));
       row++;
     }
-    const backY = CONDUCTOR_Y + radius(row) - 0.3;
+    const backY = CONDUCTOR_Y + radius(row);  // 打擊排在最後一排，跟前排一樣留譜架的空間
     const per = Math.max(1, Math.floor((w - 1) / SEAT_GAP) + 1);
     for (let j = 0; j < P.length; j += per) {
       const n = Math.min(per, P.length - j);
-      for (let c = 0; c < n; c++) put(P[j + c], (c - (n - 1) / 2) * SEAT_GAP, backY + (j / per) * 1.0);
+      for (let c = 0; c < n; c++) put(P[j + c], (c - (n - 1) / 2) * SEAT_GAP, backY + (j / per) * ROW_GAP);
     }
   }
   // 超出舞台就以指揮為中心等比縮小
@@ -314,6 +316,8 @@ export function reconcileSeats(saved, parts, asg) {
   const have = new Map((saved || []).map((s) => [keyOf(s), s]));
   const seats = cur.filter((c) => have.has(keyOf(c))).map((c) => have.get(keyOf(c)));
   const missing = cur.filter((c) => !have.has(keyOf(c)));
+  // 手動新增的樂器（k 以 x: 開頭，不在編制裡）照存的保留
+  for (const x of saved || []) if (String(x.k).startsWith('x:')) seats.push(x);
   return { seats, missing };
 }
 

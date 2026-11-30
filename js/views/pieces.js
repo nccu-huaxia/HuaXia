@@ -245,7 +245,7 @@ route('/pieces', async () => {
   });
   const total = list.filter((x) => !x.archived).reduce((n, x) => n + (Number(x.duration_min) || 0), 0);
   return pageHead('樂譜與編制', `${p.insider ? `本學期 ${list.filter((x) => !x.archived).length} 首・總長約 <span class="mono">${Math.round(total)}</span> 分鐘` : '你參與演出的曲目'}`,
-    `${p.officer ? `<button class="btn ghost sm" id="arch">${showArch ? '隱藏封存' : '顯示封存'}</button><button class="btn pri" id="add-piece">＋ 新增曲目</button>` : ''}`) +
+    `${p.insider ? '<a class="btn sm" href="#/lineup">所有編制</a><a class="btn sm" href="#/seating/tutti">座位表：大團</a><a class="btn sm" href="#/seating/sizhu">座位表：絲竹</a>' : ''}${p.officer ? `<button class="btn ghost sm" id="arch">${showArch ? '隱藏封存' : '顯示封存'}</button><button class="btn pri" id="add-piece">＋ 新增曲目</button>` : ''}`) +
     (myPieces.length && p.insider ? `<h2 class="section-h">我的曲目</h2><div class="piece-grid">${myPieces.map(card).join('')}</div><h2 class="section-h">全部曲目</h2>` : '') +
     (list.length ? `<div class="piece-grid">${list.map(card).join('')}</div>` : empty('還沒有曲目', p.officer ? '按「新增曲目」，再為每首曲子設定聲部和排人。' : '幹部建立曲目與編制後會出現在這裡。'));
 });
@@ -335,4 +335,27 @@ route('/pieces/:id', async ({ id }) => {
     (pieceAsg.length ? `<section class="card"><div class="card-head"><h2>座位表</h2><a class="btn sm ${p.officer || p.leader ? 'pri' : ''}" href="#/pieces/${id}/seating">${p.officer || p.leader ? '調整座位表' : '查看'}</a></div>
       <p class="small muted">${chart ? '已排好座位，' : '還沒儲存過，下面是依編制自動排的版本，'}${p.officer || p.leader ? '點「調整座位表」可以拖曳微調、換舞台大小。' : '幹部或組長會再微調。'}</p>
       <a class="seat-preview" href="#/pieces/${id}/seating">${seatSvg({ stage: seatStage, seats: seatList, parts: pts, ringers, compact: true })}</a></section>` : '');
+});
+
+// 所有編制：本學期每首曲子（分大團、絲竹）誰排在哪個聲部，一頁看完、可以列印
+route('/lineup', async () => {
+  const { pieces, parts, asg, ringers } = await loadAll();
+  const live = pieces.filter((pc) => !pc.archived);
+  setTimeout(() => $('#lineup-print')?.addEventListener('click', () => window.print()));
+  const block = (pc) => {
+    const pts = parts.filter((x) => x.piece_id === pc.id && !x.parent_id);
+    const kids = (pt) => parts.filter((x) => x.parent_id === pt.id);
+    const people = (pt) => asg.filter((a) => a.part_id === pt.id).map((a) => who(a, ringers)).join('') || '<span class="muted small">尚未排人</span>';
+    const row = (pt, sub = false) => `<tr class="${sub ? 'sub' : ''}"><th>${sub ? '└ ' : ''}${esc(pt.name)}</th><td>${people(pt)}</td></tr>`;
+    return `<section class="card lineup-piece"><div class="card-head"><h2><a href="#/pieces/${pc.id}">${esc(pc.title)}</a></h2>
+        <a class="btn sm no-print" href="#/pieces/${pc.id}/seating">座位表</a></div>
+      ${pts.length ? `<table class="lineup-t"><tbody>${pts.map((pt) => row(pt) + kids(pt).map((k) => row(k, true)).join('')).join('')}</tbody></table>` : '<p class="muted small">還沒有設定聲部。</p>'}</section>`;
+  };
+  const group = (ens, label) => {
+    const list = live.filter((pc) => (pc.ensemble || 'tutti') === ens);
+    return list.length ? `<h2 class="section-h">${label}（${list.length} 首）</h2><div class="lineup-grid">${list.map(block).join('')}</div>` : '';
+  };
+  return `<a class="back no-print" href="#/pieces">← 樂譜與編制</a>` +
+    pageHead('所有編制', '本學期每首曲子的聲部與排人', '<button class="btn no-print" id="lineup-print">列印</button>') +
+    (live.length ? group('tutti', '大團') + group('sizhu', '絲竹') : empty('還沒有曲目'));
 });

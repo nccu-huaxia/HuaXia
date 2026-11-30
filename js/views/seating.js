@@ -1,11 +1,15 @@
-// 座位表：依編制自動排位，拖曳微調；幹部與組長可以儲存
-import { sb, state, route, esc, run, toast, empty, nameOf, $, $$ } from '../core.js';
-import { STAGES, SEAT_STYLES, SECTIONS, autoSeat, reconcileSeats, conductorAt, guessSection } from '../logic.js';
+// 座位表：依編制自動排位，拖曳微調；可以手動加樂器（打名字）；大團／絲竹可以一首一首往下排；幹部與組長可以儲存
+import { sb, state, route, go, esc, run, toast, empty, nameOf, formDialog, $, $$ } from '../core.js';
+import { STAGES, SEAT_STYLES, SECTIONS, autoSeat, reconcileSeats, conductorAt, guessSection, STAND_AHEAD } from '../logic.js';
+
+export const ENSEMBLE = { tutti: '大團', sizhu: '絲竹' };
+const isExtra = (s) => String(s.k).startsWith('x:');
 
 const SEC_VAR = { 吹管: '--s-wind', 拉弦: '--s-bow', 彈撥: '--s-pluck', 打擊: '--s-perc', 低音: '--s-bass' };
 const shortName = (s) => { const t = String(s || ''); return t.length > 3 ? t.slice(-2) : t; };
 
-export function seatLabel(k, ringers) {
+export function seatLabel(k, ringers, s = null) {
+  if (k.startsWith('x:')) return s?.name || '';
   if (k.startsWith('u:')) return nameOf(k.slice(2));
   return ringers.find((r) => r.id === k.slice(2))?.name || '槍手';
 }
@@ -20,12 +24,17 @@ export function seatSvg({ stage, seats, parts, ringers, interactive = false, com
   for (let x = Math.ceil(-w / 2); x <= w / 2; x++) grid.push(`<line x1="${x}" y1="0" x2="${x}" y2="${d}" />`);
   for (let y = 1; y < d; y++) grid.push(`<line x1="${-w / 2}" y1="${y}" x2="${w / 2}" y2="${y}" />`);
   const seat = (s, i) => {
-    const pt = partOf.get(s.part); const sec = pt?.section || guessSection(pt?.name) || '';
-    const name = seatLabel(s.k, ringers);
-    return `<g class="seat ${interactive ? 'drag' : ''}" data-i="${i}" transform="translate(${s.x} ${Y(s.y)})" style="--c: var(${SEC_VAR[sec] || '--muted'})">
-      <title>${esc(name)}・${esc(pt?.name || '')}</title>
+    const pt = partOf.get(s.part); const sec = pt?.section || guessSection(pt?.name || s.inst) || '';
+    const name = seatLabel(s.k, ringers, s) || (isExtra(s) ? '（未填）' : '');
+    const inst = isExtra(s) ? (s.inst || '') : (pt?.name || '');
+    // 譜架：座位前方（朝指揮）STAND_AHEAD 公尺的一條短線
+    const dx = c.x - s.x, dy = c.y - s.y, len = Math.hypot(dx, dy) || 1;
+    const sx = (dx / len) * STAND_AHEAD, sy = -(dy / len) * STAND_AHEAD, ang = (Math.atan2(sy, sx) * 180) / Math.PI;
+    return `<g class="seat ${interactive ? 'drag' : ''} ${isExtra(s) ? 'extra' : ''}" data-i="${i}" transform="translate(${s.x} ${Y(s.y)})" style="--c: var(${SEC_VAR[sec] || '--muted'})">
+      <title>${esc(name)}・${esc(inst)}</title>
+      <g class="stand" transform="translate(${sx.toFixed(3)} ${sy.toFixed(3)}) rotate(${ang.toFixed(1)})"><line x1="0" y1="-0.22" x2="0" y2="0.22" /></g>
       <circle r="0.36" /><text class="nm" y="0.06">${esc(compact ? shortName(name) : name.slice(0, 4))}</text>
-      ${compact ? '' : `<text class="pt" y="0.62">${esc((pt?.name || '').slice(0, 5))}</text>`}</g>`;
+      ${compact ? '' : `<text class="pt" y="-0.46">${esc(inst.slice(0, 5))}</text>`}</g>`;
   };
   return `<svg class="seat-svg ${compact ? 'compact' : ''}" viewBox="${-w / 2 - pad} ${-pad} ${w + pad * 2} ${d + pad * 2 + 0.5}" role="img" aria-label="座位表">
     <rect class="stage" x="${-w / 2}" y="0" width="${w}" height="${d}" rx="0.25" />
@@ -46,6 +55,11 @@ route('/pieces/:id/seating', async ({ id }) => {
     p.viewAll ? sb.from('ringers').select('id,name') : { data: [] },
   ]);
   if (!pc.data) return empty('找不到這首曲目', '', '<a class="btn" href="#/pieces">回曲目</a>');
+  // 同一團（大團／絲竹）本學期的曲目，照曲目頁的順序，可以按上一首／下一首
+  const ens = pc.data.ensemble || 'tutti';
+  const { data: sameEns } = await sb.from('pieces').select('id,title').eq('ensemble', ens).eq('archived', false).order('title');
+  const order = sameEns || []; const at = order.findIndex((x) => x.id === id);
+  const prev = at > 0 ? order[at - 1] : null, next = at >= 0 && at < order.length - 1 ? order[at + 1] : null;
   const pts = parts.data || [];
   const myAsg = (asg.data || []).filter((a) => pts.some((x) => x.id === a.part_id));
   const rs = ringers.data || [];
@@ -56,6 +70,30 @@ route('/pieces/:id/seating', async ({ id }) => {
   if (saved?.seats?.length) ({ seats, missing } = reconcileSeats(saved.seats, pts, myAsg));
   else seats = autoSeat(pts, myAsg, st);
   let dirty = !saved, savedNow = !!saved;
+  const extras = () => seats.filter(isExtra);
+  const reseat = () => { seats = autoSeat(pts, myAsg, st).concat(extras()); missing = []; dirty = true; draw(); };
+  // 手動新增或修改樂器（不在編制裡的人、借來的樂器等）
+  const editExtra = async (i = null) => {
+    const cur = i == null ? null : seats[i];
+    const v = await formDialog({
+      title: cur ? '修改樂器' : '新增樂器', submit: cur ? '儲存' : '加進座位表', danger: cur ? '刪除這個位置' : null,
+      fields: [
+        { name: 'inst', label: '樂器', value: cur?.inst || '', required: true, placeholder: '例：揚琴、定音鼓、鍵盤' },
+        { name: 'name', label: '名字（選填）', value: cur?.name || '', placeholder: '例：王小明、外聘老師' },
+      ],
+    });
+    if (!v) return;
+    if (v.__danger) seats.splice(i, 1);
+    else if (cur) seats[i] = { ...cur, inst: v.inst, name: v.name };
+    else {
+      // 放在後排中央附近的空位
+      const spots = [];
+      for (let y = Math.min(st.d - 0.6, 3); y <= st.d - 0.6; y += 0.6) for (let x = 0; x <= st.w / 2 - 0.5; x += 0.6) spots.push([x, y], [-x, y]);
+      const free = spots.find(([x, y]) => !seats.some((q) => Math.hypot(q.x - x, q.y - y) < 1.0)) || [0, st.d / 2];
+      seats.push({ k: 'x:' + Math.random().toString(36).slice(2, 10), part: null, inst: v.inst, name: v.name, x: free[0], y: free[1] });
+    }
+    dirty = true; draw();
+  };
 
   const draw = () => {
     $('#seat-box').innerHTML = seatSvg({ stage: st, seats, parts: pts, ringers: rs, interactive: canEdit });
@@ -79,8 +117,10 @@ route('/pieces/:id/seating', async ({ id }) => {
     $$('#seat-box .seat').forEach((g) => {
       g.addEventListener('pointerdown', (e) => {
         e.preventDefault(); g.setPointerCapture(e.pointerId); g.classList.add('on');
-        const i = +g.dataset.i;
+        const i = +g.dataset.i; let moved = false; const sx0 = e.clientX, sy0 = e.clientY;
         const move = (ev) => {
+          if (!moved && Math.hypot(ev.clientX - sx0, ev.clientY - sy0) < 6) return;
+          moved = true;
           const pt = svg.createSVGPoint(); pt.x = ev.clientX; pt.y = ev.clientY;
           const q = pt.matrixTransform(svg.getScreenCTM().inverse());
           const x = Math.max(-st.w / 2 + 0.3, Math.min(st.w / 2 - 0.3, Math.round(q.x * 20) / 20));
@@ -88,7 +128,10 @@ route('/pieces/:id/seating', async ({ id }) => {
           seats[i] = { ...seats[i], x, y }; g.setAttribute('transform', `translate(${x} ${st.d - y})`);
           if (!dirty) { dirty = true; $('#seat-state').textContent = '尚未儲存'; }
         };
-        const up = () => { g.classList.remove('on'); g.removeEventListener('pointermove', move); g.removeEventListener('pointerup', up); g.removeEventListener('pointercancel', up); };
+        const up = (ev) => {
+          g.classList.remove('on'); g.removeEventListener('pointermove', move); g.removeEventListener('pointerup', up); g.removeEventListener('pointercancel', up);
+          if (!moved && ev.type === 'pointerup' && isExtra(seats[i])) editExtra(i);  // 點一下手動加的樂器：修改或刪除
+        };
         g.addEventListener('pointermove', move); g.addEventListener('pointerup', up); g.addEventListener('pointercancel', up);
       });
     });
@@ -104,15 +147,20 @@ route('/pieces/:id/seating', async ({ id }) => {
       else Object.assign(st, { w: STAGES[pr].w, d: STAGES[pr].d });
       syncCustom();
     };
-    $('#st-preset')?.addEventListener('change', () => { restage(); seats = autoSeat(pts, myAsg, st); missing = []; dirty = true; draw(); });
-    $('#st-style')?.addEventListener('change', () => { restage(); seats = autoSeat(pts, myAsg, st); missing = []; dirty = true; draw(); });
-    $$('.st-custom input').forEach((el) => el.addEventListener('change', () => { restage(); seats = autoSeat(pts, myAsg, st); dirty = true; draw(); }));
+    $('#st-preset')?.addEventListener('change', () => { restage(); reseat(); });
+    $('#st-style')?.addEventListener('change', () => { restage(); reseat(); });
+    $$('.st-custom input').forEach((el) => el.addEventListener('change', () => { restage(); reseat(); }));
+    $('#add-extra')?.addEventListener('click', () => editExtra());
+    // 換到上一首／下一首：還沒儲存的話先提醒一次
+    $$('[data-goto]').forEach((a) => (a.onclick = (e) => {
+      if (dirty && canEdit && !a.dataset.armed) { e.preventDefault(); a.dataset.armed = '1'; toast('這首還沒儲存，再按一次就直接換下一首（不儲存）', 'bad'); }
+    }));
     syncCustom();
     $('#seat-auto')?.addEventListener('click', (e) => {
       const b = e.currentTarget;
       if (!b.dataset.armed) { b.dataset.armed = 1; b.textContent = '確定重排？手動調整會不見'; return; }
       delete b.dataset.armed; b.textContent = '依編制重新排位';
-      seats = autoSeat(pts, myAsg, st); missing = []; dirty = true; draw();
+      reseat();
     });
     $('#seat-save')?.addEventListener('click', async () => {
       const stage = { preset: st.preset, style: st.style, w: st.w, d: st.d };
@@ -125,17 +173,29 @@ route('/pieces/:id/seating', async ({ id }) => {
   const presetOpts = Object.entries(STAGES).map(([k, v]) => `<option value="${k}" ${st.preset === k ? 'selected' : ''}>${v.label}${k === 'custom' ? '' : `（${v.w}×${v.d} 公尺）`}</option>`).join('');
   const styleOpts = Object.entries(SEAT_STYLES).map(([k, v]) => `<option value="${k}" ${st.style === k ? 'selected' : ''}>${v}</option>`).join('');
   const legend = SECTIONS.map((s) => `<span class="lg" style="--c: var(${SEC_VAR[s]})"><i></i>${s}</span>`).join('');
-  return `<a class="back no-print" href="#/pieces/${id}">← ${esc(pc.data.title)}</a>
-    <div class="page-head"><div><h1>座位表</h1><div class="sub">${esc(pc.data.title)}・${seats.length + missing.length} 人<span id="seat-state" class="chip"></span></div></div>
-      <div class="actions no-print">${canEdit ? '<button class="btn ghost" id="seat-auto">依編制重新排位</button>' : ''}<button class="btn" id="seat-print">列印</button>${canEdit ? '<button class="btn pri" id="seat-save">儲存</button>' : ''}</div></div>
+  const nav = order.length > 1 && at >= 0 ? `<nav class="seat-nav no-print">
+      ${prev ? `<a class="btn sm" data-goto href="#/pieces/${prev.id}/seating">← ${esc(prev.title)}</a>` : '<span></span>'}
+      <span class="small muted">${ENSEMBLE[ens]}・第 ${at + 1}／${order.length} 首</span>
+      ${next ? `<a class="btn sm" data-goto href="#/pieces/${next.id}/seating">${esc(next.title)} →</a>` : '<span></span>'}</nav>` : '';
+  return `<a class="back no-print" href="#/pieces/${id}">← ${esc(pc.data.title)}</a>${nav}
+    <div class="page-head"><div><h1>座位表</h1><div class="sub">${ENSEMBLE[ens]}・${esc(pc.data.title)}・${seats.length + missing.length} 個位置<span id="seat-state" class="chip"></span></div></div>
+      <div class="actions no-print">${canEdit ? '<button class="btn ghost" id="add-extra">＋ 新增樂器</button><button class="btn ghost" id="seat-auto">依編制重新排位</button>' : ''}<button class="btn" id="seat-print">列印</button>${canEdit ? '<button class="btn pri" id="seat-save">儲存</button>' : ''}</div></div>
     ${canEdit ? `<div class="seat-tools no-print">
       <label>舞台<select id="st-preset">${presetOpts}</select></label>
       <label class="st-custom">寬（公尺）<input id="st-w" type="number" min="4" max="30" step="0.5" value="${st.w}"></label>
       <label class="st-custom">深（公尺）<input id="st-d" type="number" min="3" max="20" step="0.5" value="${st.d}"></label>
       <label>排法<select id="st-style">${styleOpts}</select></label>
-      <span class="small muted">拖曳圓點可以調整位置；換舞台或排法會重新排位。</span></div>` : ''}
+      <span class="small muted">拖曳圓點調整位置；圓點前的短線是譜架（每個位置連譜架約 1.1 × 1.3 公尺）；點一下手動加的樂器可以修改或刪除。換舞台或排法會重新排位。</span></div>` : ''}
     <div class="seat-legend">${legend}</div>
     <div id="seat-box" class="seat-box"></div>
     <p id="seat-miss" class="small seat-miss"></p>
     ${pts.length ? '' : '<p class="muted">這首曲子還沒有設定聲部，先到曲目頁設定編制。</p>'}`;
+});
+
+// 「最終座位表」入口：跳到這團本學期第一首曲子的座位表，之後按下一首往下排
+route('/seating/:ens', async ({ ens }) => {
+  const { data } = await sb.from('pieces').select('id').eq('ensemble', ens).eq('archived', false).order('title').limit(1);
+  if (!data?.length) return empty(`${ENSEMBLE[ens] || ''}還沒有曲目`, '先到「樂譜與編制」新增曲目、設定屬於大團或絲竹。', '<a class="btn" href="#/pieces">回曲目</a>');
+  setTimeout(() => location.replace(`#/pieces/${data[0].id}/seating`));
+  return '';
 });
