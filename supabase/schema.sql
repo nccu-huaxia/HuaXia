@@ -297,6 +297,21 @@ drop trigger if exists part_assignments_divisi on public.part_assignments;
 create trigger part_assignments_divisi before insert or update of part_id on public.part_assignments
   for each row execute function public.part_assignments_divisi();
 
+-- 曲目資料夾（例：1151公演、絲竹比賽）：幹部建立，一首曲目可以放在好幾個資料夾
+create table if not exists public.piece_folders (
+  id uuid primary key default gen_random_uuid(),
+  name text not null check (btrim(name) <> ''),
+  sort int not null default 0,
+  created_at timestamptz not null default now()
+);
+create table if not exists public.piece_folder_items (
+  folder_id uuid not null references public.piece_folders(id) on delete cascade,
+  piece_id uuid not null references public.pieces(id) on delete cascade,
+  sort int not null default 0,
+  primary key (folder_id, piece_id)
+);
+create index if not exists piece_folder_items_piece on public.piece_folder_items (piece_id);
+
 -- 座位表：每首曲子一份；seats = [{k:'u:<id>'|'r:<id>', part:<part id>, x, y}]（公尺，舞台前緣中央為 0,0）
 create table if not exists public.seating_charts (
   piece_id uuid primary key references public.pieces(id) on delete cascade,
@@ -1007,7 +1022,7 @@ do $$ declare t text; p record; begin
   foreach t in array array['profiles','profile_private','user_roles','semesters','settings','private_settings',
     'calendars','pieces','piece_parts','ringers','part_assignments','scores','classes','class_students',
     'class_milestones','class_progress','events','event_pieces','leave_requests','attendance',
-    'announcements','announcement_reads','tasks','resources','practice_reports','report_feedback','applications','ensemble_members','seating_charts'] loop
+    'announcements','announcement_reads','tasks','resources','practice_reports','report_feedback','applications','ensemble_members','seating_charts','piece_folders','piece_folder_items'] loop
     execute format('alter table public.%I enable row level security', t);
     for p in select policyname from pg_policies where schemaname = 'public' and tablename = t loop
       execute format('drop policy %I on public.%I', p.policyname, t);
@@ -1044,6 +1059,11 @@ $$;
 -- 曲目與編制：社內成員看全部；槍手只看自己參與的曲目
 create policy piece_read on public.pieces for select using (public.is_insider() or public.in_piece(id));
 create policy piece_write on public.pieces for all using (public.is_officer()) with check (public.is_officer());
+create policy pfolder_read on public.piece_folders for select using (public.is_insider());
+create policy pfolder_write on public.piece_folders for all using (public.is_officer()) with check (public.is_officer());
+create policy pfitem_read on public.piece_folder_items for select using (public.is_insider());
+create policy pfitem_write on public.piece_folder_items for all using (public.is_officer()) with check (public.is_officer());
+grant select, insert, update, delete on public.piece_folders, public.piece_folder_items to authenticated;
 create policy part_read on public.piece_parts for select using (public.is_insider() or public.in_piece(piece_id));
 create policy part_write on public.piece_parts for all using (public.is_officer()) with check (public.is_officer());
 create policy assign_read on public.part_assignments for select using (public.is_insider() or public.in_part(part_id));
