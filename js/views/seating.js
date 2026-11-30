@@ -51,6 +51,14 @@ const standSvg = (ang, interactive, f = null) => {
   const sx = standDist(f);
   return `<g class="stand" transform="rotate(${ang.toFixed(1)})">${instShape(f)}<line x1="${sx.toFixed(2)}" y1="-0.22" x2="${sx.toFixed(2)}" y2="0.22" />${interactive ? `<rect class="rot" x="${(sx - 0.18).toFixed(2)}" y="-0.32" width="0.36" height="0.64" />` : ''}</g>`;
 };
+// 超出舞台：有人坐的位置看人；只畫樂器的位置（打擊同一人的第二樣以後）看樂器中心
+export function seatIsOut(stage, s, fp, follow) {
+  if (follow && fp) {
+    const r = (standAngle(s, conductorAt()) * Math.PI) / 180, ic = instCenter(fp);
+    return !onStage(stage, s.x + Math.cos(r) * ic, s.y - Math.sin(r) * ic);
+  }
+  return !onStage(stage, s.x, s.y);
+}
 // vis(i)：'on' 正常、'dim' 淡淡顯示且不能拖（已固定的聲部）、'hide' 不畫
 export function seatSvg({ stage, seats, parts, ringers, interactive = false, compact = false, sel = -1, vis = null }) {
   const w = stage.w, d = stage.d, pad = 0.6;
@@ -69,7 +77,7 @@ export function seatSvg({ stage, seats, parts, ringers, interactive = false, com
     const inst = isExtra(s) ? (s.inst || '') : (pt?.name || '');
     // 譜架：座位前方（朝指揮）STAND_AHEAD 公尺的一條短線
     const ang = standAngle({ ...s, x: at.x, y: at.y }, c), fp = seatFootprint(s, pt?.name);
-    const out = !onStage(stage, at.x, at.y);
+    const out = seatIsOut(stage, at, fp, L >= 0);
     // 打擊的樂器名稱寫在樂器上（不寫在人頭上）
     const r = (ang * Math.PI) / 180, ic = fp ? instCenter(fp) : 0;
     const instLbl = perc && fp && !compact ? `<text class="it" x="${(Math.cos(r) * ic).toFixed(2)}" y="${(Math.sin(r) * ic + 0.05).toFixed(2)}">${esc(inst.slice(0, 6))}</text>` : '';
@@ -210,8 +218,9 @@ route('/pieces/:id/seating', async ({ id }) => {
         $('#sel-here').hidden = percLead(seats, pts)[sel] < 0;
       }
     }
-    const outN = seats.filter((s) => !onStage(st, s.x, s.y)).length;
-    $('#seat-out').innerHTML = outN ? `⚠ 有 ${outN} 個位置超出舞台（紅色），請拖回台上` : '';
+    const ld = percLead(seats, pts), outList = seats.map((q, j) => seatIsOut(st, q, seatFootprint(q, pts.find((p) => p.id === q.part)?.name), ld[j] >= 0) ? j : -1).filter((j) => j >= 0), outN = outList.length;
+    const outName = (j) => { const q = seats[j], ip = pts.find((p) => p.id === q.part)?.name || q.inst || ''; return `${seatLabel(q.k, rs, q) || ''}${ip ? '（' + ip + '）' : ''}`; };
+    $('#seat-out').innerHTML = outN ? `⚠ 有 ${outN} 個位置超出舞台（紅色）：${esc(outList.map(outName).join('、'))}，請拖回台上` : '';
     $('#seat-miss').innerHTML = missing.length ? `<b>還沒排進座位：</b>${missing.map((m) => esc(seatLabel(m.k, rs))).join('、')}${canEdit ? ' <button class="btn sm" id="place-miss">放進座位表</button>' : ''}` : '';
     $('#seat-state').textContent = dirty ? (canEdit ? '尚未儲存' : '') : (savedNow ? '已儲存' : '');
     $('#place-miss')?.addEventListener('click', () => { placeMissing(); draw(); });
@@ -277,7 +286,7 @@ route('/pieces/:id/seating', async ({ id }) => {
         const x = Math.max(-st.w / 2 + 0.3, Math.min(st.w / 2 - 0.3, Math.round((q.x + ox) * 20) / 20));
         const y = Math.max(0.3, Math.min(st.d - 0.3, Math.round((st.d - q.y + oy) * 20) / 20));
         seats[i] = { ...seats[i], x, y };
-        for (const m of mates) { m.setAttribute('transform', `translate(${x} ${st.d - y})`); m.classList.toggle('out', !onStage(st, x, y)); }
+        for (const m of mates) { m.setAttribute('transform', `translate(${x} ${st.d - y})`); m.classList.toggle('out', seatIsOut(st, seats[i], seatFootprint(seats[i], pts.find((p) => p.id === seats[i].part)?.name), percLead(seats, pts)[i] >= 0)); }
         mark();
       };
       const off = () => { gone = true; clearTimeout(timer); dragging = false; svg.removeEventListener('pointermove', move); svg.removeEventListener('pointerup', up); svg.removeEventListener('pointercancel', cancel); mates.forEach((m) => m.classList.remove('hold', 'on')); };

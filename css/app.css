@@ -715,6 +715,7 @@ input[type="date"]::-webkit-date-and-time-value, input[type="time"]::-webkit-dat
 .seat-svg .lbl { font-size: 0.2px; fill: var(--muted); }
 .seat-svg .seat.out circle { stroke: var(--bad); fill: color-mix(in srgb, var(--bad) 18%, var(--surface)); stroke-dasharray: none; }
 .seat-svg .seat.out .pt { fill: var(--bad); }
+.seat-svg .seat-u.out .ins { stroke: var(--bad); fill: color-mix(in srgb, var(--bad) 25%, var(--surface)); } .seat-svg .seat-u.out .it { fill: var(--bad); }
 .seat-out:empty { display: none; } .seat-out { margin-top: 10px; color: var(--bad); font-weight: 600; }
 .seat-nav { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 6px 0 4px; }
 .seat-nav .btn { max-width: 42%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
