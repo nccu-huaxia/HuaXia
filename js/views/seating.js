@@ -1,6 +1,6 @@
 // 座位表：依編制自動排位，拖曳微調；可以手動加樂器（打名字）；大團／絲竹可以一首一首往下排；幹部與組長可以儲存
 import { sb, state, route, go, esc, run, toast, empty, nameOf, formDialog, $, $$ } from '../core.js';
-import { byTitle, stageShape, onStage, instFootprint, STAGES, SEAT_STYLES, SECTIONS, autoSeat, reconcileSeats, conductorAt, guessSection, STAND_AHEAD } from '../logic.js';
+import { byTitle, stageShape, onStage, instFootprint, percLead, groupPercussion, isPercPart, STAGES, SEAT_STYLES, SECTIONS, autoSeat, reconcileSeats, conductorAt, guessSection, STAND_AHEAD } from '../logic.js';
 
 export const ENSEMBLE = { tutti: '大團', sizhu: '絲竹' };
 const isExtra = (s) => String(s.k).startsWith('x:');
@@ -27,8 +27,9 @@ function instShape(f) {
   switch (f.kind) {
     case 'zheng': return `<rect class="ins" x="${X0}" y="-1.25" width="${f.d}" height="${f.w}" rx="0.12" /><line class="ins-l" x1="${fx(X0 + 0.08)}" y1="-1.1" x2="${fx(X0 + f.d - 0.08)}" y2="0.25" />`;
     case 'yangqin': return `<polygon class="ins" points="${X0},${-f.w / 2} ${X0},${f.w / 2} ${fx(X0 + f.d)},${fx(f.w / 2 - 0.15)} ${fx(X0 + f.d)},${fx(-f.w / 2 + 0.15)}" />`;
-    case 'timpani': return [-0.36, 0.36].map((y) => `<circle class="ins" cx="${fx(X0 + 0.33)}" cy="${y}" r="0.32" />`).join('');
-    case 'paigu': return [[-0.42, 0.42], [-0.21, 0.25], [0, 0.18], [0.21, 0.25], [0.42, 0.42]].map(([y, x]) => `<circle class="ins" cx="${fx(X0 + x)}" cy="${y}" r="0.13" />`).join('');
+    // 定音鼓四顆、排鼓五顆：圍著人排成弧形（往人的方向彎）
+    case 'timpani': return [[-66, 0.36], [-22, 0.34], [22, 0.31], [66, 0.28]].map(([a, r]) => `<circle class="ins" cx="${fx(Math.cos(a * Math.PI / 180) * 0.95)}" cy="${fx(Math.sin(a * Math.PI / 180) * 0.95)}" r="${r}" />`).join('');
+    case 'paigu': return [-56, -28, 0, 28, 56].map((a, j) => `<circle class="ins" cx="${fx(Math.cos(a * Math.PI / 180) * 0.68)}" cy="${fx(Math.sin(a * Math.PI / 180) * 0.68)}" r="${[0.12, 0.13, 0.14, 0.15, 0.16][j]}" />`).join('');
     case 'drum': return `<circle class="ins" cx="${fx(X0 + f.d / 2)}" cy="0" r="${fx(f.d / 2)}" />`;
     case 'gong': return `<line class="ins-l frame" x1="${fx(X0 + 0.25)}" y1="-0.5" x2="${fx(X0 + 0.25)}" y2="0.5" /><ellipse class="ins" cx="${fx(X0 + 0.25)}" cy="0" rx="0.07" ry="0.38" />`;
     case 'cymbal': return `<circle class="ins" cx="${fx(X0 + 0.22)}" cy="0" r="0.22" /><circle class="ins-l" cx="${fx(X0 + 0.22)}" cy="0" r="0.04" />`;
@@ -36,8 +37,10 @@ function instShape(f) {
   }
 }
 // 譜架（或樂器＋譜架）：整組依方向旋轉；拖靠外側的把手可以轉
+const standDist = (f) => (f ? (f.kind === 'timpani' ? 1.45 : f.kind === 'paigu' ? 0.98 : X0 + f.d + 0.12) : STAND_AHEAD);
+const instCenter = (f) => (f.kind === 'timpani' ? 0.9 : f.kind === 'paigu' ? 0.68 : X0 + f.d / 2);
 const standSvg = (ang, interactive, f = null) => {
-  const sx = f ? X0 + f.d + 0.12 : STAND_AHEAD;
+  const sx = standDist(f);
   return `<g class="stand" transform="rotate(${ang.toFixed(1)})">${instShape(f)}<line x1="${sx.toFixed(2)}" y1="-0.22" x2="${sx.toFixed(2)}" y2="0.22" />${interactive ? `<rect class="rot" x="${(sx - 0.18).toFixed(2)}" y="-0.32" width="0.36" height="0.64" />` : ''}</g>`;
 };
 export function seatSvg({ stage, seats, parts, ringers, interactive = false, compact = false, sel = -1 }) {
@@ -48,19 +51,27 @@ export function seatSvg({ stage, seats, parts, ringers, interactive = false, com
   const grid = [];
   for (let x = Math.ceil(-w / 2); x <= w / 2; x++) grid.push(`<line x1="${x}" y1="0" x2="${x}" y2="${d}" />`);
   for (let y = 1; y < d; y++) grid.push(`<line x1="${-w / 2}" y1="${y}" x2="${w / 2}" y2="${y}" />`);
+  // 打擊同一個人負責好幾樣：人只畫一次，樂器都畫在他旁邊並標名稱
+  const lead = percLead(seats, parts);
   const seat = (s, i) => {
     const pt = partOf.get(s.part); const sec = pt?.section || guessSection(pt?.name || s.inst) || '';
+    const L = lead[i], at = L >= 0 ? seats[L] : s, perc = isPercPart(pt);
     const name = seatLabel(s.k, ringers, s) || (isExtra(s) ? '（未填）' : '');
     const inst = isExtra(s) ? (s.inst || '') : (pt?.name || '');
     // 譜架：座位前方（朝指揮）STAND_AHEAD 公尺的一條短線
-    const ang = standAngle(s, c), fp = instFootprint(pt?.name || s.inst);
-    const out = !onStage(stage, s.x, s.y);
-    return `<g class="seat ${interactive ? 'drag' : ''} ${isExtra(s) || isGuest(s) ? 'extra' : ''} ${sel === i ? 'sel' : ''} ${out ? 'out' : ''}" data-i="${i}" transform="translate(${s.x} ${Y(s.y)})" style="--c: var(${SEC_VAR[sec] || '--muted'})">
+    const ang = standAngle({ ...s, x: at.x, y: at.y }, c), fp = instFootprint(pt?.name || s.inst);
+    const out = !onStage(stage, at.x, at.y);
+    // 打擊的樂器名稱寫在樂器上（不寫在人頭上）
+    const r = (ang * Math.PI) / 180, ic = fp ? instCenter(fp) : 0;
+    const instLbl = perc && fp && !compact ? `<text class="it" x="${(Math.cos(r) * ic).toFixed(2)}" y="${(Math.sin(r) * ic + 0.05).toFixed(2)}">${esc(inst.slice(0, 6))}</text>` : '';
+    const body = L >= 0 ? '' : `<circle r="0.36" /><text class="nm" y="0.06">${esc(compact ? shortName(name) : name.slice(0, 4))}</text>
+      ${compact || (perc && fp) ? '' : `<text class="pt" y="-0.46">${esc(inst.slice(0, 5))}</text>`}`;
+    return `<g class="seat ${interactive ? 'drag' : ''} ${isExtra(s) || isGuest(s) ? 'extra' : ''} ${sel === i ? 'sel' : ''} ${out ? 'out' : ''} ${L >= 0 ? 'follow' : ''}" data-i="${i}" data-g="${L >= 0 ? L : i}" transform="translate(${at.x} ${Y(at.y)})" style="--c: var(${SEC_VAR[sec] || '--muted'})">
       <title>${esc(name)}・${esc(inst)}${isGuest(s) ? '（還沒加入網站）' : ''}${out ? '・超出舞台' : ''}</title>
-      ${standSvg(ang, interactive, fp)}
-      <circle r="0.36" /><text class="nm" y="0.06">${esc(compact ? shortName(name) : name.slice(0, 4))}</text>
-      ${compact ? '' : `<text class="pt" y="-0.46">${esc(inst.slice(0, 5))}</text>`}</g>`;
+      ${standSvg(ang, interactive, fp)}${instLbl}${body}</g>`;
   };
+  // 跟著別人的樂器先畫，人的圓圈畫在最上面
+  const order = seats.map((_, i) => i).sort((a, b) => (lead[b] >= 0) - (lead[a] >= 0));
   // 舞台輪廓：長方形，或弧形前緣＋梯形（藝文中心視聽館）
   const sh = stageShape(stage), cid = 'stc' + Math.random().toString(36).slice(2, 8);
   const outline = sh
@@ -75,7 +86,7 @@ export function seatSvg({ stage, seats, parts, ringers, interactive = false, com
     <g class="grid" clip-path="url(#${cid})">${grid.join('')}</g>${marks}
     <text class="aud" x="0" y="${d + 0.62}">觀　眾　席</text>
     <g class="cond" transform="translate(${c.x} ${Y(c.y)})"><rect x="-0.35" y="-0.22" width="0.7" height="0.44" rx="0.08" /><text y="0.065">指揮</text></g>
-    ${seats.map(seat).join('')}
+    ${order.map((i) => seat(seats[i], i)).join('')}
   </svg>`;
 }
 
@@ -114,8 +125,10 @@ route('/pieces/:id/seating', async ({ id }) => {
       seats.push({ ...m, x: free.x, y: free.y });
     }
     missing = []; dirty = true;
+    seats = groupPercussion(seats, pts);
   };
   placeMissing();
+  { const g = groupPercussion(seats, pts); if (JSON.stringify(g) !== JSON.stringify(seats)) { seats = g; dirty = true; } }
   const extras = () => seats.filter(isExtra);
   const reseat = () => { seats = autoSeat(pts, myAsg, st).concat(extras()); missing = []; sel = -1; dirty = true; draw(); };
   const c0 = conductorAt();
@@ -150,7 +163,8 @@ route('/pieces/:id/seating', async ({ id }) => {
       const s = seats[sel];
       bar.hidden = !s;
       if (s) {
-        $('#sel-name').textContent = `${seatLabel(s.k, rs, s) || s.inst || ''}${isGuest(s) ? '（未加入）' : ''}`;
+        const ip = pts.find((x) => x.id === s.part)?.name || s.inst || '';
+        $('#sel-name').textContent = `${seatLabel(s.k, rs, s) || ''}${isGuest(s) ? '（未加入）' : ''}${ip ? '・' + ip : ''}`;
         $('#sel-edit').hidden = !isExtra(s);
       }
     }
@@ -186,7 +200,8 @@ route('/pieces/:id/seating', async ({ id }) => {
     $$('#seat-box .seat').forEach((g) => {
       g.addEventListener('pointerdown', (e) => {
         e.preventDefault(); g.setPointerCapture(e.pointerId); g.classList.add('on');
-        const i = +g.dataset.i; let moved = false; const sx0 = e.clientX, sy0 = e.clientY;
+        const i = +g.dataset.i, gid = g.dataset.g; let moved = false; const sx0 = e.clientX, sy0 = e.clientY;
+        const mates = $$(`#seat-box .seat[data-g="${gid}"]`);  // 打擊同一個人的樂器一起移動
         const move = (ev) => {
           if (!moved && Math.hypot(ev.clientX - sx0, ev.clientY - sy0) < 6) return;
           moved = true;
@@ -194,7 +209,7 @@ route('/pieces/:id/seating', async ({ id }) => {
           const q = pt.matrixTransform(svg.getScreenCTM().inverse());
           const x = Math.max(-st.w / 2 + 0.3, Math.min(st.w / 2 - 0.3, Math.round(q.x * 20) / 20));
           const y = Math.max(0.3, Math.min(st.d - 0.3, Math.round((st.d - q.y) * 20) / 20));
-          seats[i] = { ...seats[i], x, y }; g.setAttribute('transform', `translate(${x} ${st.d - y})`); g.classList.toggle('out', !onStage(st, x, y));
+          for (const m of mates) { const j = +m.dataset.i; seats[j] = { ...seats[j], x, y }; m.setAttribute('transform', `translate(${x} ${st.d - y})`); m.classList.toggle('out', !onStage(st, x, y)); }
           if (!dirty) { dirty = true; $('#seat-state').textContent = '尚未儲存'; }
         };
         const up = (ev) => {
