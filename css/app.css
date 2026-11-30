@@ -691,6 +691,13 @@ input[type="date"]::-webkit-date-and-time-value, input[type="time"]::-webkit-dat
 .seat-svg .seat.extra circle { stroke-dasharray: 0.12 0.08; }
 .seat-svg .stand .ins { fill: color-mix(in srgb, var(--c) 16%, var(--surface)); stroke: var(--c); stroke-width: 0.035; }
 .seat-svg .stand .ins-l { fill: none; stroke: var(--c); stroke-width: 0.03; opacity: 0.7; } .seat-svg .stand .ins-l.frame { stroke-width: 0.06; opacity: 1; }
+.seat-filt { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 4px 0 6px; }
+.seat-filt .chip-btn { display: inline-flex; align-items: center; gap: 6px; padding: 5px 12px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); font: inherit; font-size: 14px; cursor: pointer; }
+.seat-filt .chip-btn i { width: 9px; height: 9px; border-radius: 50%; background: var(--c, var(--muted)); }
+.seat-filt .chip-btn.on { border-color: var(--ink); background: var(--ink); color: var(--surface); }
+.seat-filt .chip-btn.done::after { content: '✓'; font-size: 12px; opacity: 0.8; }
+.seat-filt-hint { margin: 0 0 6px; }
+.seat-svg .seat.dim { opacity: 0.35; pointer-events: none; }
 .seat-svg .seat .it { font-size: 0.15px; text-anchor: middle; fill: var(--ink); font-weight: 600; paint-order: stroke; stroke: var(--surface); stroke-width: 0.04px; }
 .seat-svg .stand .rot { fill: transparent; cursor: alias; touch-action: none; }
 .seat-svg .seat.sel circle { stroke-width: 0.11; filter: drop-shadow(0 0 0.08px var(--c)); }

@@ -43,7 +43,8 @@ const standSvg = (ang, interactive, f = null) => {
   const sx = standDist(f);
   return `<g class="stand" transform="rotate(${ang.toFixed(1)})">${instShape(f)}<line x1="${sx.toFixed(2)}" y1="-0.22" x2="${sx.toFixed(2)}" y2="0.22" />${interactive ? `<rect class="rot" x="${(sx - 0.18).toFixed(2)}" y="-0.32" width="0.36" height="0.64" />` : ''}</g>`;
 };
-export function seatSvg({ stage, seats, parts, ringers, interactive = false, compact = false, sel = -1 }) {
+// vis(i)：'on' 正常、'dim' 淡淡顯示且不能拖（已固定的聲部）、'hide' 不畫
+export function seatSvg({ stage, seats, parts, ringers, interactive = false, compact = false, sel = -1, vis = null }) {
   const w = stage.w, d = stage.d, pad = 0.6;
   const partOf = new Map(parts.map((p) => [p.id, p]));
   const c = conductorAt();
@@ -86,7 +87,7 @@ export function seatSvg({ stage, seats, parts, ringers, interactive = false, com
     <g class="grid" clip-path="url(#${cid})">${grid.join('')}</g>${marks}
     <text class="aud" x="0" y="${d + 0.62}">觀　眾　席</text>
     <g class="cond" transform="translate(${c.x} ${Y(c.y)})"><rect x="-0.35" y="-0.22" width="0.7" height="0.44" rx="0.08" /><text y="0.065">指揮</text></g>
-    ${order.map((i) => seat(seats[i], i)).join('')}
+    ${order.filter((i) => !vis || vis(i) !== 'hide').map((i) => seat(seats[i], i).replace('<g class="seat ', `<g class="seat ${vis && vis(i) === 'dim' ? 'dim ' : ''}`)).join('')}
   </svg>`;
 }
 
@@ -115,6 +116,16 @@ route('/pieces/:id/seating', async ({ id }) => {
   if (saved?.seats?.length) ({ seats, missing } = reconcileSeats(saved.seats, pts, myAsg));
   else seats = autoSeat(pts, myAsg, st);
   let dirty = !saved, savedNow = !!saved, sel = -1;
+  // 分聲部排：上面點選要排的聲部（可以多選），只顯示這幾個聲部；儲存後這幾個聲部「固定」，之後淡淡地一直顯示在座位表上
+  const filt = new Set(), done = new Set((saved?.stage?.done || []).filter((x) => SECTIONS.includes(x)));
+  let switchArmed = false, snap = '';  // snap：上次儲存／切換聲部時的座位，用來判斷有沒有排到一半
+  const secOfSeat = (q) => { const pt = pts.find((x) => x.id === q.part); return pt?.section || guessSection(pt?.name || q.inst) || ''; };
+  const vis = (i) => {
+    if (!filt.size) return 'on';
+    const sec = secOfSeat(seats[i]);
+    if (filt.has(sec) || !SECTIONS.includes(sec)) return 'on';
+    return done.has(sec) ? 'dim' : 'hide';
+  };
   // 新排進編制的人（包括 Excel 匯入、還沒加入網站的人）：自動放到空位，之後再拖
   const placeMissing = () => {
     if (!missing.length) return;
@@ -128,7 +139,15 @@ route('/pieces/:id/seating', async ({ id }) => {
   };
   placeMissing();
   const extras = () => seats.filter(isExtra);
-  const reseat = () => { seats = autoSeat(pts, myAsg, st).concat(extras()); missing = []; sel = -1; dirty = true; draw(); };
+  const reseat = () => {
+    const auto = autoSeat(pts, myAsg, st);
+    if (filt.size) {
+      // 分聲部排時只重排選取的聲部，其他聲部（包括已固定的）不動
+      const pos = new Map(auto.map((a) => [a.k + '|' + a.part, a]));
+      seats = seats.map((q, i) => { const a = pos.get(q.k + '|' + q.part); return vis(i) === 'on' && a ? { ...q, x: a.x, y: a.y } : q; });
+    } else seats = auto.concat(extras());
+    missing = []; sel = -1; dirty = true; draw();
+  };
   const c0 = conductorAt();
   const rotate = (i, deg) => { const s = seats[i]; const a = deg == null ? null : (((standAngle(s, c0) + deg) % 360) + 360) % 360; if (a == null) delete s.rot; else s.rot = a; dirty = true; draw(); };
   // 手動新增或修改樂器（不在編制裡的人、借來的樂器等）
@@ -155,7 +174,11 @@ route('/pieces/:id/seating', async ({ id }) => {
   };
 
   const draw = () => {
-    $('#seat-box').innerHTML = seatSvg({ stage: st, seats, parts: pts, ringers: rs, interactive: canEdit, sel });
+    $('#seat-box').innerHTML = seatSvg({ stage: st, seats, parts: pts, ringers: rs, interactive: canEdit, sel, vis });
+    $$('#seat-filt [data-sec]').forEach((b) => {
+      const k = b.dataset.sec; b.classList.toggle('on', k ? filt.has(k) : !filt.size); b.classList.toggle('done', !!k && done.has(k));
+    });
+    $('#seat-done').textContent = done.size ? `已固定：${SECTIONS.filter((x) => done.has(x)).join('、')}` : '';
     const bar = $('#seat-sel');
     if (bar) {
       const s = seats[sel];
@@ -255,10 +278,25 @@ route('/pieces/:id/seating', async ({ id }) => {
       reseat();
     });
     $('#seat-save')?.addEventListener('click', async () => {
-      const stage = { preset: st.preset, style: st.style, w: st.w, d: st.d };
-      if (await run(() => sb.from('seating_charts').upsert({ piece_id: id, stage, seats }), '座位表已儲存')) { dirty = false; savedNow = true; draw(); }
+      const fixed = [...filt].filter((x) => SECTIONS.includes(x));
+      const nextDone = new Set([...done, ...fixed]);
+      const stage = { preset: st.preset, style: st.style, w: st.w, d: st.d, done: SECTIONS.filter((x) => nextDone.has(x)) };
+      const msg = fixed.length ? `已儲存，${fixed.join('、')}固定在座位表上了` : '座位表已儲存';
+      if (await run(() => sb.from('seating_charts').upsert({ piece_id: id, stage, seats }), msg)) { fixed.forEach((x) => done.add(x)); dirty = false; savedNow = true; switchArmed = false; snap = JSON.stringify(seats); draw(); }
     });
-    $('#seat-print')?.addEventListener('click', () => window.print());
+    $('#seat-print')?.addEventListener('click', () => {
+      // 列印時顯示全部聲部
+      const keep = [...filt]; filt.clear(); draw(); window.print(); keep.forEach((x) => filt.add(x)); draw();
+    });
+    // 點選聲部（多選）；排到一半還沒儲存就換聲部，先提醒一次
+    $$('#seat-filt [data-sec]').forEach((b) => b.addEventListener('click', () => {
+      if (canEdit && filt.size && !switchArmed && JSON.stringify(seats) !== snap) { switchArmed = true; return toast('這個聲部排好了嗎？還沒儲存喔！先按「儲存」，或再按一次直接切換', 'bad'); }
+      switchArmed = false;
+      const k = b.dataset.sec;
+      if (!k) filt.clear(); else if (filt.has(k)) filt.delete(k); else filt.add(k);
+      sel = -1; snap = JSON.stringify(seats); draw();
+    }));
+    $('#done-reset')?.addEventListener('click', () => { done.clear(); dirty = true; draw(); });
     // 複製這首曲子座位表的網址（傳給指揮或其他幹部）
     $('#seat-link')?.addEventListener('click', async () => {
       const url = location.href.split('#')[0] + `#/pieces/${id}/seating`;
@@ -287,6 +325,10 @@ route('/pieces/:id/seating', async ({ id }) => {
     <div id="seat-sel" class="seat-sel no-print" hidden><b id="sel-name"></b>
       <button class="btn sm" id="sel-l" title="逆時針轉 15 度">⟲ 左轉</button><button class="btn sm" id="sel-r" title="順時針轉 15 度">右轉 ⟳</button>
       <button class="btn sm ghost" id="sel-reset">朝指揮</button><button class="btn sm ghost" id="sel-here" title="打擊同一個人負責好幾樣樂器時，人畫在哪一樣旁邊">人坐這裡</button><button class="btn sm ghost" id="sel-edit">修改／刪除</button><button class="btn sm ghost" id="sel-x">完成</button></div>` : ''}
+    <div class="seat-filt no-print" id="seat-filt"><span class="small muted">分聲部排：</span>
+      <button class="chip-btn" data-sec="">全部</button>${SECTIONS.map((x) => `<button class="chip-btn" data-sec="${x}" style="--c: var(${SEC_VAR[x]})"><i></i>${x}</button>`).join('')}
+      <span class="small muted" id="seat-done"></span>${canEdit ? '<button class="btn sm ghost" id="done-reset" title="清掉「已固定」的標記（位置不會變）">取消固定</button>' : ''}</div>
+    ${canEdit ? '<p class="small muted no-print seat-filt-hint">一次點一個或幾個聲部來排，其他聲部會先藏起來；排好按「儲存」，這些聲部就會固定、淡淡地一直顯示，方便排下一個聲部。</p>' : ''}
     <div class="seat-legend">${legend}</div>
     <div id="seat-box" class="seat-box"></div>
     <p id="seat-out" class="small seat-out"></p>
