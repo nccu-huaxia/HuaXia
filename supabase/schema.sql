@@ -990,6 +990,13 @@ create or replace function public.touch_updated() returns trigger language plpgs
 begin new.updated_at := now(); return new; end $$;
 drop trigger if exists events_touch on public.events;
 create trigger events_touch before update on public.events for each row execute function public.touch_updated();
+-- 座位表即時同步：有人按儲存，開著同一首座位表的人畫面自動更新（Supabase Realtime；讀取權限照 RLS）
+do $$ begin
+  if exists (select 1 from pg_publication where pubname = 'supabase_realtime')
+     and not exists (select 1 from pg_publication_tables where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'seating_charts') then
+    alter publication supabase_realtime add table public.seating_charts;
+  end if;
+end $$;
 drop trigger if exists seating_touch on public.seating_charts;
 create trigger seating_touch before update on public.seating_charts for each row execute function public.touch_updated();
 

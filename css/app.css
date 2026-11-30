@@ -700,6 +700,8 @@ input[type="date"]::-webkit-date-and-time-value, input[type="time"]::-webkit-dat
 .seat-filt-hint { margin: 0 0 6px; }
 .seat-svg .seat.dim, .seat-svg .seat-u.dim { opacity: 0.35; pointer-events: none; }
 .seat-svg .seat-u.drag { cursor: grab; touch-action: none; }
+.seat-remote { margin: 0 0 8px; padding: 10px 12px; border: 1px solid var(--bad); border-radius: var(--r); background: color-mix(in srgb, var(--bad) 8%, var(--surface)); display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.seat-remote[hidden] { display: none; }
 .seat-zoom { margin-left: auto; display: inline-flex; gap: 6px; }
 .seat-svg .seat-u .it { font-size: 0.15px; text-anchor: middle; fill: var(--ink); font-weight: 600; paint-order: stroke; stroke: var(--surface); stroke-width: 0.04px; }
 .seat-svg .stand .rot { fill: transparent; cursor: alias; touch-action: none; }
