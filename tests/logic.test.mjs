@@ -301,8 +301,8 @@ test('匯入 Excel 編制表：讀出樂器和人名，略過人數、標題、�
   assert.equal(findPartByName('二胡', parts), null);         // 二胡有分部，不能直接排人
   assert.equal(findPartByName('揚琴', parts), null);
   assert.equal(findPartByName('大提琴', [{ id: 'b', name: '低音大提琴' }]), null);  // 不同樂器，不能用包含來對
-  const many = [{ id: 'c', name: '革胡' }, { id: 'b', name: '倍革胡' }, { id: 's', name: '高音笙' }, { id: 'm', name: '中音笙' }, { id: 'l', name: '低音笙' }, { id: 'h', name: '高音嗩吶' }, { id: 'd', name: '梆笛I' }];
-  for (const [n, id] of [['大提琴', 'c'], ['Cello', 'c'], ['低音大提琴', 'b'], ['bass', 'b'], ['高笙', 's'], ['中笙', 'm'], ['低笙', 'l'], ['高嗩', 'h'], ['梆笛I(第三樂章口笛,第四樂章梆笛)', 'd']])
+  const many = [{ id: 'c', name: '革胡' }, { id: 'b', name: '倍革胡' }, { id: 's', name: '高音笙' }, { id: 'm', name: '中音笙' }, { id: 'l', name: '低音笙' }, { id: 'h', name: '高音嗩吶' }, { id: 'd', name: '梆笛I' }, { id: 'z', name: '中胡I' }, { id: 'q', name: '曲笛' }, { id: 'x', name: '新笛II' }];
+  for (const [n, id] of [['大提琴', 'c'], ['Cello', 'c'], ['低音大提琴', 'b'], ['bass', 'b'], ['高笙', 's'], ['中笙', 'm'], ['低笙', 'l'], ['高嗩', 'h'], ['梆笛I(第三樂章口笛,第四樂章梆笛)', 'd'], ['中胡一', 'z'], ['中胡1', 'z'], ['高笛I', 'd'], ['高音笛1', 'd'], ['中笛', 'q'], ['低笛二', 'x']])
     assert.equal(findPartByName(n, many)?.id, id, n);
   assert.equal(findPartByName('梆笛II(第三樂章小笛)', many), null);
 });

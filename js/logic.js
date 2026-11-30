@@ -424,16 +424,17 @@ export function guessPieces(sheetName, pieces) {
 // 匯入時樂器對到聲部：只對可以排人的（沒有分部的）聲部；名稱一樣優先，再來是互相包含（取最像的）
 // 樂器的不同叫法當成同一個：革胡＝大提琴＝cello、倍革胡＝低音大提琴＝bass、高音笙＝高笙、高嗩＝高音嗩吶…
 const INST_ALIAS = [
-  [/^(倍革胡|低音大提琴|倍大提琴|低音提琴|contrabass|doublebass|bass)/, 'bass'],
+  [/^(倍革胡|低大提琴|倍大提琴|低提琴|contrabass|doublebass|bass)/, 'bass'],
   [/^(革胡|大提琴|cello)/, 'cello'],
+  [/^高笛/, '梆笛'], [/^中笛/, '曲笛'], [/^低笛/, '新笛'],
   [/^洋琴/, '揚琴'], [/^箏/, '古箏'],
 ];
 export function canonInst(s, dropNote = false) {
   let t = String(s || '');
   if (dropNote) t = t.replace(/[（(][^）)]*[）)]/g, '');
-  t = normPart(t);
+  t = normPart(t).replace(/嗩吶/g, '嗩').replace(/(次中|高|中|低)音/g, '$1');
   for (const [re, to] of INST_ALIAS) t = t.replace(re, to);
-  return t.replace(/嗩吶/g, '嗩').replace(/(次中|高|中|低)音/g, '$1');
+  return t;
 }
 export function findPartByName(inst, parts) {
   const leaf = parts.filter((p) => !parts.some((x) => x.parent_id === p.id));
