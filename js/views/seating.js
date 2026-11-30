@@ -1,6 +1,6 @@
 // 座位表：依編制自動排位，拖曳微調；可以手動加樂器（打名字）；大團／絲竹可以一首一首往下排；幹部與組長可以儲存
 import { sb, state, route, go, esc, run, toast, empty, nameOf, formDialog, $, $$ } from '../core.js';
-import { byTitle, nearestFree, stageShape, onStage, instFootprint, percLead, isPercPart, STAGES, SEAT_STYLES, SECTIONS, autoSeat, reconcileSeats, conductorAt, guessSection, STAND_AHEAD } from '../logic.js';
+import { byTitle, stageShape, onStage, instFootprint, percLead, isPercPart, STAGES, SEAT_STYLES, SECTIONS, autoSeat, reconcileSeats, conductorAt, guessSection, STAND_AHEAD } from '../logic.js';
 
 export const ENSEMBLE = { tutti: '大團', sizhu: '絲竹' };
 const isExtra = (s) => String(s.k).startsWith('x:');
@@ -212,7 +212,7 @@ route('/pieces/:id/seating', async ({ id }) => {
     const mark = () => { if (!dirty) { dirty = true; $('#seat-state').textContent = '尚未儲存'; } };
     // 手指按下去：選「離按的地方最近」的人（不是剛好蓋在最上面的那個），人擠的時候才不會抓到隔壁
     const pick = (x, y) => {
-      let best = -1, bd = 0.6;
+      let best = -1, bd = 0.45;  // 只認按在圓圈（或樂器）上的，按旁邊空白不會抓到人
       seats.forEach((q, i) => {
         if (vis(i) !== 'on') return;
         const f = instFootprint(pts.find((p) => p.id === q.part)?.name || q.inst);
@@ -256,7 +256,6 @@ route('/pieces/:id/seating', async ({ id }) => {
       };
       const up = (ev) => {
         svg.removeEventListener('pointermove', move); svg.removeEventListener('pointerup', up); svg.removeEventListener('pointercancel', up);
-        if (moved) { const f = nearestFree(st, seats, i, seats[i].x, seats[i].y); seats[i] = { ...seats[i], ...f }; }  // 放下時疊到別人就挪到旁邊的空位
         sel = i; draw();  // 點一下或拖完：選取這個位置，可以轉方向
       };
       svg.addEventListener('pointermove', move); svg.addEventListener('pointerup', up); svg.addEventListener('pointercancel', up);
