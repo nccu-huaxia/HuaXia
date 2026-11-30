@@ -41,7 +41,6 @@ function instShape(f) {
     case 'keys': return `<rect class="ins" x="${X0}" y="${-f.w / 2}" width="${f.d}" height="${f.w}" rx="0.04" />` + Array.from({ length: 13 }, (_, j) => `<line class="ins-l" x1="${X0}" y1="${(-f.w / 2 + (j + 1) * f.w / 14).toFixed(2)}" x2="${(X0 + 0.22).toFixed(2)}" y2="${(-f.w / 2 + (j + 1) * f.w / 14).toFixed(2)}" />`).join('');
     case 'yunluo': return yunluoSvg(0);
     case 'glock': return glockSvg(0);
-    case 'yunglock': return yunluoSvg(-0.55) + glockSvg(0.5);
     default: return `<rect class="ins" x="${X0}" y="${-f.w / 2}" width="${f.d}" height="${f.w}" rx="0.05" />`;
   }
 }
