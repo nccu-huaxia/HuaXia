@@ -956,3 +956,13 @@ test('組別公告：該組社員看得到；槍手排到該組的聲部時也�
   await as(A, `update pieces set archived=true where id='${PX}'`);
   assert.equal(await sees(G, '打擊組公告-槍手'), false);   // 曲目封存後就不算
 });
+
+test('編制可以排還沒加入網站的人（只存名字）；名字不能空白，同一個聲部不能重複；社員不能自己加', async () => {
+  assert.equal((await as(A, `insert into part_assignments (part_id,guest_name) values ('${PT2}','王曉明')`)).error, undefined);
+  assert.ok((await as(A, `insert into part_assignments (part_id,guest_name) values ('${PT2}','王曉明')`)).error);   // 重複
+  assert.ok((await as(A, `insert into part_assignments (part_id,guest_name) values ('${PT2}','  ')`)).error);       // 空白
+  assert.ok((await as(A, `insert into part_assignments (part_id) values ('${PT2}')`)).error);                       // 什麼都沒有
+  assert.ok((await as(B, `insert into part_assignments (part_id,guest_name) values ('${PT2}','路人')`)).error);      // 社員不能排
+  assert.equal((await as(B, `select guest_name from part_assignments where guest_name='王曉明'`)).rows.length, 1);  // 社員看得到
+  await as(A, `delete from part_assignments where guest_name='王曉明'`);
+});

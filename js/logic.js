@@ -84,8 +84,9 @@ export function partShortage(part, assignedCount) {
 }
 
 // ---------- 分部：聲部（parent_id 為空）底下可以有分部（parent_id 指向聲部），只分兩層 ----------
-// 排人的那個人：社員看 user_id，還沒註冊的槍手看 ringer_id
-const personKey = (a) => (a.user_id ? 'u:' + a.user_id : 'r:' + a.ringer_id);
+// 排人的那個人：社員看 user_id，還沒註冊的槍手看 ringer_id，還沒加入網站的人看名字（g:）
+export const asgKey = (a) => a.user_id ? 'u:' + a.user_id : a.ringer_id ? 'r:' + a.ringer_id : 'g:' + (a.guest_name || '');
+const personKey = asgKey;
 export const divisiOf = (partId, parts) => parts.filter((x) => x.parent_id === partId);
 // 排在這個聲部（含它所有分部）的不同人數
 function peopleIn(part, parts, asg) {
@@ -259,7 +260,7 @@ export function autoSeat(parts, asg, stage = {}) {
       const sec = pt.section || guessSection(pt.name);
       const known = ['拉弦', '彈撥', '低音', '吹管', '打擊'].includes(sec);
       if (zone[0] ? sec !== zone[0] : known) continue;
-      for (const a of asg.filter((x) => x.part_id === pt.id)) zone[1].push({ k: a.user_id ? 'u:' + a.user_id : 'r:' + a.ringer_id, part: pt.id });
+      for (const a of asg.filter((x) => x.part_id === pt.id)) zone[1].push({ k: asgKey(a), part: pt.id });
     }
   }
   const seats = [];
@@ -311,7 +312,7 @@ export const conductorAt = () => ({ x: 0, y: r2(CONDUCTOR_Y - 0.55) });
 // 已存的座位表與目前編制對齊：還在編制的人保留位置；不在的移除；新加入的回傳在 missing
 export function reconcileSeats(saved, parts, asg) {
   const partIds = new Set(parts.map((p) => p.id));
-  const cur = asg.filter((a) => partIds.has(a.part_id)).map((a) => ({ k: a.user_id ? 'u:' + a.user_id : 'r:' + a.ringer_id, part: a.part_id }));
+  const cur = asg.filter((a) => partIds.has(a.part_id)).map((a) => ({ k: asgKey(a), part: a.part_id }));
   const keyOf = (x) => x.k + '|' + x.part;
   const have = new Map((saved || []).map((s) => [keyOf(s), s]));
   const seats = cur.filter((c) => have.has(keyOf(c))).map((c) => have.get(keyOf(c)));
@@ -371,4 +372,64 @@ export function authErrorFromUrl(search, hash) {
 export function linkErrorFromUrl(search, hash) {
   const code = new URLSearchParams(search).get('error_code') || new URLSearchParams(hash.replace(/^#/, '')).get('error_code');
   return code === 'identity_already_exists' ? LINK_DISCORD_TAKEN : null;
+}
+
+// ---- 匯入 Excel 編制表 ----
+// 一列：A 欄樂器，其他欄是人名（可以一格一個，或一格用「、」隔開）；數字（人數）、「沒譜」、標題列略過
+const SKIP_CELL = /^(數量|備注|備註|人類|人名|人員|樂器|沒譜|無|-+)$/;
+export function cleanName(t) {
+  return String(t ?? '').replace(/[*＊#＃]/g, '').replace(/\s+/g, '').trim();
+}
+// 「蔡承宏(1)」→ 蔡承宏；「林敬樺的學弟(cy000436)」→ 名字 林敬樺的學弟、另一個可比對的名字 cy000436
+export function splitNames(cell) {
+  const out = [];
+  for (const raw of String(cell ?? '').split(/[、,，\/／;；\n]+/)) {
+    const m = raw.match(/^(.*?)[（(]([^）)]*)[）)]\s*$/);
+    let name = cleanName(m ? m[1] : raw), alt = m ? cleanName(m[2]) : '';
+    if (/^\d+$/.test(alt)) alt = '';
+    if (!name && alt) { name = alt; alt = ''; }
+    if (!name || /^\d+(\.\d+)?$/.test(name) || SKIP_CELL.test(name)) continue;
+    out.push({ name, alt });
+  }
+  return out;
+}
+export function parseLineupRows(rows) {
+  const out = [];
+  for (const r of rows || []) {
+    const inst = cleanName(r?.[0]).replace(/[、,，.。…]+$/, '');
+    if (!inst || SKIP_CELL.test(inst)) continue;
+    const names = (r || []).slice(1).flatMap(splitNames);
+    if (!names.length) continue;  // 只有樂器沒有人（或是標題列）就略過
+    out.push({ inst, names });
+  }
+  return out;
+}
+// 名字對到網站上的人：本名或顯示名稱一樣的社員、名字一樣的槍手；對不到就當作還沒加入網站的人
+export function matchPerson(n, people, ringers = []) {
+  for (const t of [n.name, n.alt].filter(Boolean)) {
+    const u = people.find((p) => cleanName(p.real_name) === t) || people.find((p) => cleanName(p.display_name) === t);
+    if (u) return { user_id: u.id };
+    const r = ringers.find((x) => cleanName(x.name) === t);
+    if (r) return r.user_id ? { user_id: r.user_id } : { ringer_id: r.id };
+  }
+  return { guest_name: n.name };
+}
+// 工作表名稱猜曲目：去掉前面的「1.」，曲名互相包含就算
+export function guessPieces(sheetName, pieces) {
+  const k = cleanName(String(sheetName).replace(/^\s*\d+\s*[.、．]?/, ''));
+  if (!k || /所有|演出人員|名單/.test(k)) return [];
+  return pieces.filter((p) => { const t = cleanName(p.title); return t && (t.includes(k) || k.includes(t)); }).map((p) => p.id);
+}
+
+// 匯入時樂器對到聲部：只對可以排人的（沒有分部的）聲部；名稱一樣優先，再來是互相包含（取最像的）
+export function findPartByName(inst, parts) {
+  const leaf = parts.filter((p) => !parts.some((x) => x.parent_id === p.id));
+  const f = normPart(inst);
+  if (!f) return null;
+  const label = (p) => normPart(p.parent_id ? (parts.find((x) => x.id === p.parent_id)?.name || '') + p.name : p.name);
+  const exact = leaf.find((p) => normPart(p.name) === f) || leaf.find((p) => label(p) === f);
+  if (exact) return exact;
+  const hits = leaf.filter((p) => { const n = normPart(p.name); return n.length >= 2 && (f.includes(n) || n.includes(f)); })
+    .sort((a, b) => Math.abs(normPart(a.name).length - f.length) - Math.abs(normPart(b.name).length - f.length));
+  return hits[0] || null;
 }

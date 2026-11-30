@@ -10,6 +10,7 @@ const shortName = (s) => { const t = String(s || ''); return t.length > 3 ? t.sl
 
 export function seatLabel(k, ringers, s = null) {
   if (k.startsWith('x:')) return s?.name || '';
+  if (k.startsWith('g:')) return k.slice(2);
   if (k.startsWith('u:')) return nameOf(k.slice(2));
   return ringers.find((r) => r.id === k.slice(2))?.name || '槍手';
 }

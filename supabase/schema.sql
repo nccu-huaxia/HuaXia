@@ -165,6 +165,13 @@ create table if not exists public.part_assignments (
 );
 create unique index if not exists part_assign_user on public.part_assignments (part_id, user_id) where user_id is not null;
 create unique index if not exists part_assign_ringer on public.part_assignments (part_id, ringer_id) where ringer_id is not null;
+-- 還沒加入網站的人（例如從 Excel 編制表匯入、對不到帳號的名字）：只存名字，之後加入了再重新匯入或排人就會接上帳號
+alter table public.part_assignments add column if not exists guest_name text;
+alter table public.part_assignments drop constraint if exists part_assignments_check;
+alter table public.part_assignments drop constraint if exists part_assignments_who;
+alter table public.part_assignments add constraint part_assignments_who
+  check (user_id is not null or ringer_id is not null or nullif(btrim(guest_name), '') is not null);
+create unique index if not exists part_assign_guest on public.part_assignments (part_id, guest_name) where guest_name is not null;
 
 create table if not exists public.scores (
   id uuid primary key default gen_random_uuid(),

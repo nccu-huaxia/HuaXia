@@ -276,3 +276,28 @@ test('leaveText／replyTag：晚到早退時間不露出【】', async () => {
   assert.equal(replyTag('sick'), '已請病假');
   assert.equal(replyTag('attend'), '會出席');
 });
+
+test('匯入 Excel 編制表：讀出樂器和人名，略過人數、標題、沒譜；名字對到社員、槍手，對不到的當作還沒加入；工作表名稱猜曲目', async () => {
+  const { parseLineupRows, matchPerson, guessPieces, findPartByName } = await import('../js/logic.js');
+  const rows = [['神遊涪洲醉金城'], ['', '數量', '備註', '人類'], ['高笛', 2, '', '王晨軒', '周渝庭'], ['二胡I', '蔡承宏(1)、何柏萱(2)'],
+    ['中嗩', 1, '', '林敬樺的學弟(cy000436)'], ['三弦', '沒譜'], ['低笙'], ['bass', '# 王沛宣*']];
+  const r = parseLineupRows(rows);
+  assert.deepEqual(r.map((x) => x.inst), ['高笛', '二胡I', '中嗩', 'bass']);
+  assert.deepEqual(r[1].names.map((n) => n.name), ['蔡承宏', '何柏萱']);
+  assert.deepEqual(r[2].names[0], { name: '林敬樺的學弟', alt: 'cy000436' });
+  assert.equal(r[3].names[0].name, '王沛宣');
+  const people = [{ id: 'u1', real_name: '王晨軒', display_name: '竹筍' }, { id: 'u2', real_name: '', display_name: 'cy000436' }];
+  assert.deepEqual(matchPerson({ name: '王晨軒' }, people), { user_id: 'u1' });
+  assert.deepEqual(matchPerson({ name: '林敬樺的學弟', alt: 'cy000436' }, people), { user_id: 'u2' });
+  assert.deepEqual(matchPerson({ name: '小李' }, people, [{ id: 'r1', name: '小李' }]), { ringer_id: 'r1' });
+  assert.deepEqual(matchPerson({ name: '路人' }, people), { guest_name: '路人' });
+  const pcs = [{ id: 'a', title: '春天組曲 第一樂章' }, { id: 'b', title: '春天組曲第三樂章' }, { id: 'c', title: '334引' }];
+  assert.deepEqual(guessPieces('5.春天組曲', pcs), ['a', 'b']);
+  assert.deepEqual(guessPieces('3.334引', pcs), ['c']);
+  assert.deepEqual(guessPieces('所有演出人員', pcs), []);
+  const parts = [{ id: 'p1', name: '二胡' }, { id: 'p2', name: 'I', parent_id: 'p1' }, { id: 'p3', name: '高笛' }, { id: 'p4', name: '梆笛' }];
+  assert.equal(findPartByName('二胡I', parts)?.id, 'p2');   // 有分部的聲部對到分部
+  assert.equal(findPartByName('高笛', parts)?.id, 'p3');
+  assert.equal(findPartByName('二胡', parts), null);         // 二胡有分部，不能直接排人
+  assert.equal(findPartByName('揚琴', parts), null);
+});

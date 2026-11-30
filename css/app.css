@@ -698,3 +698,14 @@ input[type="date"]::-webkit-date-and-time-value, input[type="time"]::-webkit-dat
 .lineup-t tr + tr { border-top: 1px solid var(--line); }
 .lineup-t tr.sub th { font-weight: 400; color: var(--muted); padding-left: 8px; }
 @media print { .lineup-grid { grid-template-columns: 1fr 1fr; } .lineup-piece { break-inside: avoid; } }
+
+.person.guest { border-style: dashed; } .person.guest small { color: var(--muted); }
+.guest-n { border-bottom: 1px dashed var(--muted); }
+.imp-panel { margin-bottom: 18px; display: grid; gap: 12px; }
+.imp-sheet { border-top: 1px solid var(--line); padding-top: 12px; display: grid; gap: 8px; }
+.imp-sheet h3 { margin: 0; font-size: 16px; }
+.imp-pick { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.imp-n { display: inline-block; margin: 0 6px 4px 0; padding: 1px 8px; border-radius: 999px; font-size: 13px; }
+.imp-n.ok { background: var(--soft); color: var(--accent); }
+.imp-n.guest { border: 1px dashed var(--muted); color: var(--ink); }
+.imp-go { display: flex; justify-content: flex-end; }
