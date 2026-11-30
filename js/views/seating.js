@@ -1,6 +1,6 @@
 // 座位表：依編制自動排位，拖曳微調；可以手動加樂器（打名字）；大團／絲竹可以一首一首往下排；幹部與組長可以儲存
 import { sb, state, route, go, esc, run, toast, empty, nameOf, formDialog, $, $$ } from '../core.js';
-import { byTitle, stageShape, onStage, instFootprint, seatFootprint, INST_SHAPES, percLead, isPercPart, STAGES, SEAT_STYLES, SECTIONS, autoSeat, reconcileSeats, conductorAt, guessSection, STAND_AHEAD } from '../logic.js';
+import { byTitle, copySeats, stageShape, onStage, instFootprint, seatFootprint, INST_SHAPES, percLead, isPercPart, STAGES, SEAT_STYLES, SECTIONS, autoSeat, reconcileSeats, conductorAt, guessSection, STAND_AHEAD } from '../logic.js';
 
 export const ENSEMBLE = { tutti: '大團', sizhu: '絲竹' };
 const isExtra = (s) => String(s.k).startsWith('x:');
@@ -384,6 +384,31 @@ route('/pieces/:id/seating', async ({ id }) => {
     $$('[data-zoom]').forEach((b) => b.addEventListener('click', () => { zoom = Math.max(1, Math.min(3, zoom * (b.dataset.zoom === '+' ? 1.5 : 1 / 1.5))); if (zoom < 1.05) zoom = 1; draw(); }));
     $('#done-reset')?.addEventListener('click', () => { done.clear(); dirty = true; draw(); });
     // 複製這首曲子座位表的網址（傳給指揮或其他幹部）
+    // 把這首的座位表複製到其他首：同一個人坐同一個位置，對不到的人打開那首時會自動排進空位
+    $('#seat-copy')?.addEventListener('click', async () => {
+      const [{ data: all }, { data: charts }] = await Promise.all([
+        sb.from('pieces').select('id,title,ensemble').eq('archived', false),
+        sb.from('seating_charts').select('piece_id'),
+      ]);
+      const has = new Set((charts || []).map((c) => c.piece_id));
+      const others = (all || []).filter((x) => x.id !== id).sort((a, b) => ((a.ensemble || 'tutti') === ens ? 0 : 1) - ((b.ensemble || 'tutti') === ens ? 0 : 1) || byTitle(a, b));
+      if (!others.length) return toast('沒有其他曲目可以複製');
+      const v = await formDialog({ title: '把這個座位表複製到…', submit: '複製',
+        fields: [{ name: 'ids', label: '勾選要套用的曲目', type: 'checks', full: true, value: [],
+          options: others.map((x) => [x.id, `${x.title}（${ENSEMBLE[x.ensemble || 'tutti']}）${has.has(x.id) ? '・已經排過，會被蓋掉' : ''}`]) },
+          { type: 'note', text: '同一個人會坐在跟這首一樣的位置（包括轉的方向、舞台大小）；那首才有的人，打開時會自動排進空位，記得去看一下再按儲存。目前畫面上還沒儲存的調整也會一起複製。' }] });
+      if (!v || !v.ids.length) return;
+      const stage = { preset: st.preset, style: st.style, w: st.w, d: st.d };
+      let ok = 0, miss = 0;
+      for (const pid of v.ids) {
+        const [{ data: dp }, { data: da }] = await Promise.all([sb.from('piece_parts').select('*').eq('piece_id', pid), sb.from('part_assignments').select('*')]);
+        const r = copySeats(seats, pts, dp || [], da || []);
+        const res = await sb.from('seating_charts').upsert({ piece_id: pid, stage, seats: r.seats });
+        if (res.error) { toast('複製失敗：' + res.error.message, 'bad'); return; }
+        ok++; miss += r.total - r.placed;
+      }
+      toast(`已複製到 ${ok} 首${miss ? `；有 ${miss} 個人這首沒有，打開那首會自動排進空位` : ''}`, 'ok');
+    });
     $('#seat-link')?.addEventListener('click', async () => {
       const url = location.href.split('#')[0] + `#/pieces/${id}/seating`;
       try { await navigator.clipboard.writeText(url); toast('已複製連結，可以直接貼給指揮', 'ok'); }
@@ -401,7 +426,7 @@ route('/pieces/:id/seating', async ({ id }) => {
       ${next ? `<a class="btn sm" data-goto href="#/pieces/${next.id}/seating">${esc(next.title)} →</a>` : '<span></span>'}</nav>` : '';
   return `<a class="back no-print" href="#/pieces/${id}">← ${esc(pc.data.title)}</a>${nav}
     <div class="page-head"><div><h1>座位表</h1><div class="sub">${ENSEMBLE[ens]}・${esc(pc.data.title)}・${seats.length + missing.length} 個位置<span id="seat-state" class="chip"></span></div></div>
-      <div class="actions no-print">${canEdit ? '<button class="btn ghost" id="add-extra">＋ 新增樂器</button><button class="btn ghost" id="seat-auto">依編制重新排位</button>' : ''}<button class="btn ghost" id="seat-link">複製連結</button><button class="btn" id="seat-print">列印</button>${canEdit ? '<button class="btn pri" id="seat-save">儲存</button>' : ''}</div></div>
+      <div class="actions no-print">${canEdit ? '<button class="btn ghost" id="add-extra">＋ 新增樂器</button><button class="btn ghost" id="seat-auto">依編制重新排位</button><button class="btn ghost" id="seat-copy">複製到其他首</button>' : ''}<button class="btn ghost" id="seat-link">複製連結</button><button class="btn" id="seat-print">列印</button>${canEdit ? '<button class="btn pri" id="seat-save">儲存</button>' : ''}</div></div>
     ${canEdit ? `<div class="seat-tools no-print">
       <label>舞台<select id="st-preset">${presetOpts}</select></label>
       <label class="st-custom">寬（公尺）<input id="st-w" type="number" min="4" max="30" step="0.5" value="${st.w}"></label>

@@ -348,3 +348,17 @@ test('打擊：同一個人負責好幾樣樂器時，每樣樂器各有位置�
   assert.equal(lead[first], -1);
   assert.deepEqual(lead.filter((x) => x >= 0), [first, first]);       // 另外兩樣只畫樂器
 });
+
+test('座位表複製到其他首：同一個人坐同一個位置，聲部名稱一樣的優先，對不到的人不放', async () => {
+  const { copySeats } = await import('../js/logic.js');
+  const src = [{ k: 'u:a', part: 's1', x: 1, y: 2, rot: 30 }, { k: 'g:路人', part: 's2', x: 3, y: 4 }, { k: 'u:c', part: 's1', x: 5, y: 1 }, { k: 'x:1', part: null, inst: '鍵盤', x: 0, y: 5 }];
+  const sp = [{ id: 's1', name: '二胡I' }, { id: 's2', name: '中阮' }];
+  const dp = [{ id: 'd1', name: '二胡1' }, { id: 'd2', name: '中阮' }];
+  const da = [{ part_id: 'd1', user_id: 'a' }, { part_id: 'd2', guest_name: '路人' }, { part_id: 'd1', user_id: 'z' }, { part_id: 'x', user_id: 'c' }];
+  const r = copySeats(src, sp, dp, da);
+  assert.deepEqual(r.seats.find((s) => s.k === 'u:a'), { k: 'u:a', part: 'd1', x: 1, y: 2, rot: 30 });
+  assert.deepEqual(r.seats.find((s) => s.k === 'g:路人'), { k: 'g:路人', part: 'd2', x: 3, y: 4 });
+  assert.equal(r.seats.some((s) => s.k === 'u:z' || s.k === 'u:c'), false);   // 新的人、別首的人都不放
+  assert.equal(r.seats.filter((s) => String(s.k).startsWith('x:')).length, 1);
+  assert.deepEqual([r.placed, r.total], [2, 3]);
+});

@@ -567,3 +567,21 @@ export function findPartByName(inst, parts) {
 
 // 曲目照名稱排，數字照大小（「2.」排在「10.」前面）：曲名開頭打 1、2、3 就能決定曲序
 export const byTitle = (a, b) => String(a.title || '').localeCompare(String(b.title || ''), 'zh-Hant', { numeric: true });
+
+// 把一首的座位表套到另一首：同一個人坐同一個位置。先找「同一個人＋同名聲部」，再找同一個人的其他位置；
+// 對不到的人不放（打開那首時會自動排進空位）。手動加的樂器照搬。
+export function copySeats(srcSeats, srcParts, dstParts, dstAsg) {
+  const nameOf = new Map(srcParts.map((p) => [p.id, normPart(p.name)]));
+  const dstIds = new Set(dstParts.map((p) => p.id)), dstName = new Map(dstParts.map((p) => [p.id, normPart(p.name)]));
+  const used = new Set(), out = [];
+  const want = dstAsg.filter((a) => dstIds.has(a.part_id)).map((a) => ({ k: asgKey(a), part: a.part_id }));
+  const pickFrom = (w, sameName) => srcSeats.findIndex((s, i) => !used.has(i) && s.k === w.k && (!sameName || nameOf.get(s.part) === dstName.get(w.part)));
+  for (const pass of [true, false]) for (const w of want) {
+    if (out.some((o) => o.k === w.k && o.part === w.part)) continue;
+    const i = pickFrom(w, pass); if (i < 0) continue;
+    used.add(i); const s = srcSeats[i];
+    out.push({ k: w.k, part: w.part, x: s.x, y: s.y, ...(typeof s.rot === 'number' ? { rot: s.rot } : {}) });
+  }
+  for (const s of srcSeats) if (String(s.k).startsWith('x:')) out.push({ ...s, k: 'x:' + Math.random().toString(36).slice(2, 10) });
+  return { seats: out, placed: out.filter((s) => !String(s.k).startsWith('x:')).length, total: want.length };
+}
