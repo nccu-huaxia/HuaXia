@@ -123,6 +123,7 @@ route('/pieces/:id/seating', async ({ id }) => {
   let dirty = !saved, savedNow = !!saved, sel = -1;
   // 分聲部排：上面點選要排的聲部（可以多選），只顯示這幾個聲部；儲存後這幾個聲部「固定」，之後淡淡地一直顯示在座位表上
   const filt = new Set(), done = new Set((saved?.stage?.done || []).filter((x) => SECTIONS.includes(x)));
+  let savingNow = false;
   let zoom = window.innerWidth < 700 ? 2 : 1;  // 手機一打開就放大，人比較好點
   let switchArmed = false, snap = '';  // snap：上次儲存／切換聲部時的座位，用來判斷有沒有排到一半
   const secOfSeat = (q) => { const pt = pts.find((x) => x.id === q.part); return pt?.section || guessSection(pt?.name || q.inst) || ''; };
@@ -264,6 +265,26 @@ route('/pieces/:id/seating', async ({ id }) => {
 
   setTimeout(() => {
     draw();
+    // 即時同步：別人（例如指揮）按儲存後，這邊自動換成新的座位；自己還有沒存的調整時先提醒，不直接蓋掉
+    let remote = null, myVer = saved?.updated_at || '';
+    const apply = (row) => {
+      const g = reconcileSeats(row.seats || [], pts, myAsg);
+      seats = g.seats; missing = g.missing; placeMissing(); dirty = false; savedNow = true; sel = -1;
+      done.clear(); (row.stage?.done || []).filter((x) => SECTIONS.includes(x)).forEach((x) => done.add(x));
+      myVer = row.updated_at || myVer; remote = null; snap = JSON.stringify(seats); draw();
+    };
+    if (sb.channel) {
+      const ch = sb.channel('seat-' + id).on('postgres_changes', { event: '*', schema: 'public', table: 'seating_charts', filter: `piece_id=eq.${id}` }, (pl) => {
+        const row = pl.new; if (!row?.seats || (row.updated_at && row.updated_at === myVer)) return;
+        if (savingNow) return;  // 自己剛按的儲存
+        if (dirty && canEdit) { remote = row; $('#seat-remote').hidden = false; return; }
+        apply(row); toast('座位表剛被更新了（別人按了儲存）', 'ok');
+      }).subscribe();
+      const off = () => { sb.removeChannel(ch); document.removeEventListener('routed', off); };
+      document.addEventListener('routed', off);
+    }
+    $('#remote-load')?.addEventListener('click', () => { if (remote) apply(remote); $('#seat-remote').hidden = true; });
+    $('#remote-keep')?.addEventListener('click', () => { $('#seat-remote').hidden = true; });
     const syncCustom = () => { $$('.st-custom').forEach((el) => (el.hidden = $('#st-preset').value !== 'custom')); };
     const restage = () => {
       const pr = $('#st-preset').value;
@@ -302,7 +323,11 @@ route('/pieces/:id/seating', async ({ id }) => {
       const nextDone = new Set([...done, ...fixed]);
       const stage = { preset: st.preset, style: st.style, w: st.w, d: st.d, done: SECTIONS.filter((x) => nextDone.has(x)) };
       const msg = fixed.length ? `已儲存，${fixed.join('、')}固定在座位表上了` : '座位表已儲存';
-      if (await run(() => sb.from('seating_charts').upsert({ piece_id: id, stage, seats }), msg)) { fixed.forEach((x) => done.add(x)); dirty = false; savedNow = true; switchArmed = false; snap = JSON.stringify(seats); draw(); }
+      savingNow = true;
+      const ok = await run(async () => { const r = await sb.from('seating_charts').upsert({ piece_id: id, stage, seats }).select('updated_at').single(); if (r.data) myVer = r.data.updated_at; return r; }, msg);
+      setTimeout(() => { savingNow = false; }, 1500);
+      $('#seat-remote').hidden = true;
+      if (ok) { fixed.forEach((x) => done.add(x)); dirty = false; savedNow = true; switchArmed = false; snap = JSON.stringify(seats); draw(); }
     });
     $('#seat-print')?.addEventListener('click', () => {
       // 列印時顯示全部聲部
@@ -352,6 +377,8 @@ route('/pieces/:id/seating', async ({ id }) => {
       <span class="small muted" id="seat-done"></span>${canEdit ? '<button class="btn sm ghost" id="done-reset" title="清掉「已固定」的標記（位置不會變）">取消固定</button>' : ''}</div>
     ${canEdit ? '<p class="small muted no-print seat-filt-hint">一次點一個或幾個聲部來排，其他聲部會先藏起來；排好按「儲存」，這些聲部就會固定、淡淡地一直顯示，方便排下一個聲部。</p>' : ''}
     <div class="seat-legend">${legend}<span class="seat-zoom no-print"><button class="btn sm ghost" data-zoom="-">－ 縮小</button><button class="btn sm ghost" data-zoom="+">＋ 放大</button></span></div>
+    <div id="seat-remote" class="seat-remote no-print" hidden>別人剛儲存了新的座位表，你這邊的調整還沒存。
+      <button class="btn sm pri" id="remote-load">看他的版本（放棄我的調整）</button><button class="btn sm ghost" id="remote-keep">保留我的（之後按儲存會蓋掉他的）</button></div>
     <div id="seat-box" class="seat-box"></div>
     <p id="seat-out" class="small seat-out"></p>
     <p id="seat-miss" class="small seat-miss"></p>
