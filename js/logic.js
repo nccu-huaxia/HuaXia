@@ -595,7 +595,7 @@ export function percLayout(charts, parts) {
     for (const s of c.seats || []) {
       const pt = byId.get(s.part); if (!isPercPart(pt)) continue;
       const k = normPart(pt.name); if (!mine.has(k)) mine.set(k, []);
-      mine.get(k).push({ x: s.x, y: s.y, ...(typeof s.rot === 'number' ? { rot: s.rot } : {}) });
+      mine.get(k).push({ x: s.x, y: s.y, ...(typeof s.rot === 'number' ? { rot: s.rot } : {}), name: pt.name });
     }
     for (const [k, v] of mine) if (!out.has(k)) out.set(k, v);
   }
@@ -616,4 +616,10 @@ export function applyPercLayout(seats, parts, layout) {
     return t;
   });
   return { seats: next, changed };
+}
+
+// 這首沒有、但其他「打擊位置一樣」的曲目有的打擊樂器：還是擺在台上，座位表淡淡地畫出來
+export function percGhosts(layout, parts) {
+  const have = new Set(parts.filter(isPercPart).map((p) => normPart(p.name)));
+  return [...layout].filter(([k]) => !have.has(k)).flatMap(([, list]) => list);
 }

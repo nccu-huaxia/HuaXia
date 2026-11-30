@@ -371,11 +371,13 @@ test('大團打擊樂器整場位置固定：跟著樂器（聲部名稱），�
     { piece_id: 'C', updated_at: '2026-11-30T05', seats: [{ k: 'g:丙', part: 'c1', x: 1, y: 7 }] },
   ];
   const lay = percLayout(charts, parts);
-  assert.deepEqual(lay.get('定音鼓'), [{ x: -4, y: 6, rot: 10 }]);
-  assert.deepEqual(lay.get('小拔'), [{ x: 1, y: 7 }]);   // C 比較新
+  assert.deepEqual(lay.get('定音鼓'), [{ x: -4, y: 6, rot: 10, name: '定音鼓' }]);
+  assert.deepEqual(lay.get('小拔'), [{ x: 1, y: 7, name: '小拔' }]);   // C 比較新
   const r = applyPercLayout([{ k: 'g:丁', part: 'b1', x: 0, y: 3 }, { k: 'u:x', part: 'b2', x: 2, y: 2 }], parts, lay);
   assert.ok(r.changed);
   assert.deepEqual(r.seats[0], { k: 'g:丁', part: 'b1', x: -4, y: 6, rot: 10 });   // 換人打，定音鼓還在原位
   assert.deepEqual(r.seats[1], { k: 'u:x', part: 'b2', x: 2, y: 2 });               // 不是打擊的不動
   assert.equal(applyPercLayout(r.seats, parts, lay).changed, false);
+  const { percGhosts } = await import('../js/logic.js');
+  assert.deepEqual(percGhosts(lay, [{ id: 'b1', name: '定音鼓' }]).map((g) => g.name), ['小拔']);   // 這首沒有小拔，但台上還有
 });

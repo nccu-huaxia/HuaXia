@@ -1,6 +1,6 @@
 // 座位表：依編制自動排位，拖曳微調；可以手動加樂器（打名字）；大團／絲竹可以一首一首往下排；幹部與組長可以儲存
 import { sb, state, route, go, esc, run, toast, empty, nameOf, formDialog, $, $$ } from '../core.js';
-import { byTitle, copySeats, percLayout, applyPercLayout, stageShape, onStage, instFootprint, seatFootprint, INST_SHAPES, percLead, isPercPart, STAGES, SEAT_STYLES, SECTIONS, autoSeat, reconcileSeats, conductorAt, guessSection, STAND_AHEAD } from '../logic.js';
+import { byTitle, copySeats, percLayout, applyPercLayout, percGhosts, stageShape, onStage, instFootprint, seatFootprint, INST_SHAPES, percLead, isPercPart, STAGES, SEAT_STYLES, SECTIONS, autoSeat, reconcileSeats, conductorAt, guessSection, STAND_AHEAD } from '../logic.js';
 
 export const ENSEMBLE = { tutti: '大團', sizhu: '絲竹' };
 const isExtra = (s) => String(s.k).startsWith('x:');
@@ -60,7 +60,7 @@ export function seatIsOut(stage, s, fp, follow) {
   return !onStage(stage, s.x, s.y);
 }
 // vis(i)：'on' 正常、'dim' 淡淡顯示且不能拖（已固定的聲部）、'hide' 不畫
-export function seatSvg({ stage, seats, parts, ringers, interactive = false, compact = false, sel = -1, vis = null }) {
+export function seatSvg({ stage, seats, parts, ringers, interactive = false, compact = false, sel = -1, vis = null, ghosts = [] }) {
   const w = stage.w, d = stage.d, pad = 0.6;
   const partOf = new Map(parts.map((p) => [p.id, p]));
   const c = conductorAt();
@@ -108,6 +108,8 @@ export function seatSvg({ stage, seats, parts, ringers, interactive = false, com
     <g class="grid" clip-path="url(#${cid})">${grid.join('')}</g>${marks}
     <text class="aud" x="0" y="${d + 0.62}">觀　眾　席</text>
     <g class="cond" transform="translate(${c.x} ${Y(c.y)})"><rect x="-0.35" y="-0.22" width="0.7" height="0.44" rx="0.08" /><text y="0.065">指揮</text></g>
+    ${ghosts.map((g) => { const f = instFootprint(g.name), ang = standAngle(g, conductorAt()), r = (ang * Math.PI) / 180, ic = f ? instCenter(f) : 0.5;
+      return `<g class="seat-u ghost" transform="translate(${g.x} ${Y(g.y)})" style="--c: var(--s-perc)"><title>${esc(g.name)}（這首沒有，但還擺在台上）</title>${standSvg(ang, false, f)}<text class="it" x="${(Math.cos(r) * ic).toFixed(2)}" y="${(Math.sin(r) * ic + 0.05).toFixed(2)}">${esc(String(g.name).slice(0, 6))}</text></g>`; }).join('')}
     ${(() => { const g = order.filter((i) => !vis || vis(i) !== 'hide').map((i) => seat(seats[i], i)); return g.map((x) => x.u).join('') + g.map((x) => x.o).join(''); })()}
   </svg>`;
 }
@@ -161,9 +163,10 @@ route('/pieces/:id/seating', async ({ id }) => {
     missing = []; dirty = true;
   };
   placeMissing();
-  // 大團：打擊樂器整場位置固定（跟著樂器、不跟著人），打開時套用其他大團曲目最新的打擊位置
-  let percSynced = false;
-  const tuttiIds = ens === 'tutti' ? order.map((x) => x.id) : [];
+  // 打擊位置共用：勾選的幾首（同一團）打擊樂器放在同一個位置（跟著樂器、不跟著人）；勾選記在各首座位表的 stage.percShare
+  let percSynced = false, percShare = !!saved?.stage?.percShare;
+  const tuttiIds = order.map((x) => x.id);
+  const sharedCharts = (T) => T.charts.filter((c) => c.piece_id === id ? percShare : c.stage?.percShare);
   const loadTutti = async () => {
     if (!tuttiIds.length) return { charts: [], parts: [] };
     const [c, q] = await Promise.all([
@@ -173,10 +176,12 @@ route('/pieces/:id/seating', async ({ id }) => {
     return { charts: c.data || [], parts: q.data || [] };
   };
   let Tcache = { charts: [], parts: [] };
-  if (tuttiIds.length) {
+  if (tuttiIds.length > 1) {
     const T = Tcache = await loadTutti();
-    const r = applyPercLayout(seats, pts, percLayout(T.charts, T.parts));
-    if (r.changed) { seats = r.seats; dirty = true; percSynced = true; }
+    if (percShare) {
+      const r = applyPercLayout(seats, pts, percLayout(sharedCharts(T), T.parts));
+      if (r.changed) { seats = r.seats; dirty = true; percSynced = true; }
+    }
   }
   const extras = () => seats.filter(isExtra);
   const reseat = () => {
@@ -187,7 +192,7 @@ route('/pieces/:id/seating', async ({ id }) => {
       seats = seats.map((q, i) => { const a = pos.get(q.k + '|' + q.part); return vis(i) === 'on' && a ? { ...q, x: a.x, y: a.y } : q; });
     } else seats = auto.concat(extras());
     // 大團重排時打擊樂器仍放在整場固定的位置（其他大團曲目的打擊位置）
-    if (tuttiIds.length) seats = applyPercLayout(seats, pts, percLayout(Tcache.charts.filter((c) => c.piece_id !== id), Tcache.parts)).seats;
+    if (percShare) seats = applyPercLayout(seats, pts, percLayout(sharedCharts(Tcache).filter((c) => c.piece_id !== id), Tcache.parts)).seats;
     missing = []; sel = -1; dirty = true; draw();
   };
   const c0 = conductorAt();
@@ -221,7 +226,8 @@ route('/pieces/:id/seating', async ({ id }) => {
   const draw = () => {
     const zoomed = () => { const svg = $('#seat-box svg'); if (svg) svg.style.minWidth = zoom > 1 ? `${Math.round(520 * zoom)}px` : ''; };
     setTimeout(zoomed);
-    $('#seat-box').innerHTML = seatSvg({ stage: st, seats, parts: pts, ringers: rs, interactive: canEdit, sel, vis });
+    const ghosts = percShare && (!filt.size || filt.has('打擊')) ? percGhosts(percLayout(sharedCharts(Tcache).filter((c) => c.piece_id !== id), Tcache.parts), pts) : [];
+    $('#seat-box').innerHTML = seatSvg({ stage: st, seats, parts: pts, ringers: rs, interactive: canEdit, sel, vis, ghosts });
     $$('#seat-filt [data-sec]').forEach((b) => {
       const k = b.dataset.sec; b.classList.toggle('on', k ? filt.has(k) : !filt.size); b.classList.toggle('done', !!k && done.has(k));
     });
@@ -240,6 +246,7 @@ route('/pieces/:id/seating', async ({ id }) => {
     const ld = percLead(seats, pts), outList = seats.map((q, j) => seatIsOut(st, q, seatFootprint(q, pts.find((p) => p.id === q.part)?.name), ld[j] >= 0) ? j : -1).filter((j) => j >= 0), outN = outList.length;
     const outName = (j) => { const q = seats[j], ip = pts.find((p) => p.id === q.part)?.name || q.inst || ''; return `${seatLabel(q.k, rs, q) || ''}${ip ? '（' + ip + '）' : ''}`; };
     $('#seat-perc').hidden = !percSynced;
+    const pb = $('#perc-share'); if (pb) pb.hidden = !(canEdit && order.length > 1 && filt.has('打擊'));
     $('#seat-out').innerHTML = outN ? `⚠ 有 ${outN} 個位置超出舞台（紅色）：${esc(outList.map(outName).join('、'))}，請拖回台上` : '';
     $('#seat-miss').innerHTML = missing.length ? `<b>還沒排進座位：</b>${missing.map((m) => esc(seatLabel(m.k, rs))).join('、')}${canEdit ? ' <button class="btn sm" id="place-miss">放進座位表</button>' : ''}` : '';
     $('#seat-state').textContent = dirty ? (canEdit ? '尚未儲存' : '') : (savedNow ? '已儲存' : '');
@@ -380,18 +387,18 @@ route('/pieces/:id/seating', async ({ id }) => {
     $('#seat-save')?.addEventListener('click', async () => {
       const fixed = [...filt].filter((x) => SECTIONS.includes(x));
       const nextDone = new Set([...done, ...fixed]);
-      const stage = { preset: st.preset, style: st.style, w: st.w, d: st.d, done: SECTIONS.filter((x) => nextDone.has(x)) };
+      const stage = { preset: st.preset, style: st.style, w: st.w, d: st.d, done: SECTIONS.filter((x) => nextDone.has(x)), percShare };
       const msg = fixed.length ? `已儲存，${fixed.join('、')}固定在座位表上了` : '座位表已儲存';
       savingNow = true;
       const ok = await run(async () => { const r = await sb.from('seating_charts').upsert({ piece_id: id, stage, seats }).select('updated_at').single(); if (r.data) myVer = r.data.updated_at; return r; }, msg);
       setTimeout(() => { savingNow = false; }, 1500);
       $('#seat-remote').hidden = true;
       if (ok) { fixed.forEach((x) => done.add(x)); dirty = false; savedNow = true; switchArmed = false; snap = JSON.stringify(seats); percSynced = false; draw(); }
-      // 大團：把這首的打擊樂器位置同步到其他大團曲目（同名樂器同一個位置）
-      if (ok && tuttiIds.length > 1) {
+      // 打擊位置共用：把這首的打擊樂器位置同步到其他勾選的曲目（同名樂器同一個位置）
+      if (ok && percShare && tuttiIds.length > 1) {
         const T = Tcache = await loadTutti(), lay = percLayout([{ seats, updated_at: '9999' }], pts);
         let n = 0;
-        for (const c of T.charts) {
+        for (const c of sharedCharts(T)) {
           if (c.piece_id === id) continue;
           const r = applyPercLayout(c.seats || [], T.parts.filter((x) => x.piece_id === c.piece_id), lay);
           if (!r.changed) continue;
@@ -399,8 +406,43 @@ route('/pieces/:id/seating', async ({ id }) => {
           if (u.error) return toast('打擊位置同步失敗：' + u.error.message, 'bad');
           n++;
         }
-        if (n) toast(`已儲存；打擊樂器的位置也同步到其他 ${n} 首大團曲目`, 'ok');
+        if (n) toast(`已儲存；打擊樂器的位置也同步到其他 ${n} 首`, 'ok');
       }
+    });
+    // 打擊位置共用：勾選的曲目（目前狀態從各首座位表讀）
+    const syncChecks = () => $$('#perc-share input').forEach((c) => { c.checked = c.dataset.self ? percShare : !!Tcache.charts.find((x) => x.piece_id === c.value)?.stage?.percShare; });
+    syncChecks();
+    $('#perc-apply')?.addEventListener('click', async (e) => {
+      const btn = e.currentTarget; btn.disabled = true;
+      try {
+        const want = new Set($$('#perc-share input:checked').map((c) => c.value));
+        percShare = want.has(id);
+        const lay = percLayout([{ seats, updated_at: '9999' }], pts);
+        const [{ data: allAsg }, T] = await Promise.all([sb.from('part_assignments').select('*'), loadTutti()]);
+        let n = 0;
+        for (const x of order) {
+          if (x.id === id) continue;
+          const c = T.charts.find((q) => q.piece_id === x.id), on = want.has(x.id);
+          if (!c && !on) continue;
+          if (c && !!c.stage?.percShare === on && !on) continue;
+          const xp = T.parts.filter((q) => q.piece_id === x.id);
+          const st2 = { preset: st.preset, style: st.style, w: st.w, d: st.d, ...(c?.stage || {}), percShare: on };
+          let ss = c?.seats || autoSeat(xp, (allAsg || []).filter((a) => xp.some((q) => q.id === a.part_id)), st2);
+          if (on) ss = applyPercLayout(ss, xp, lay).seats;
+          const u = await sb.from('seating_charts').upsert({ piece_id: x.id, stage: st2, seats: ss });
+          if (u.error) { toast('套用失敗：' + u.error.message, 'bad'); return; }
+          if (on) n++;
+        }
+        // 這首也存起來（記住有沒有勾）
+        const stage = { preset: st.preset, style: st.style, w: st.w, d: st.d, done: SECTIONS.filter((x) => done.has(x)), percShare };
+        savingNow = true;
+        const r = await sb.from('seating_charts').upsert({ piece_id: id, stage, seats }).select('updated_at').single();
+        setTimeout(() => { savingNow = false; }, 1500);
+        if (r.error) { toast('套用失敗：' + r.error.message, 'bad'); return; }
+        myVer = r.data.updated_at; dirty = false; savedNow = true; snap = JSON.stringify(seats); percSynced = false;
+        Tcache = await loadTutti(); syncChecks(); draw();
+        toast(n ? `已套用：${n + (percShare ? 1 : 0)} 首的打擊樂器位置一樣了（這首也已儲存）` : '已儲存打擊位置設定', 'ok');
+      } finally { btn.disabled = false; }
     });
     $('#seat-print')?.addEventListener('click', () => {
       // 列印時顯示全部聲部
@@ -474,11 +516,14 @@ route('/pieces/:id/seating', async ({ id }) => {
       <button class="chip-btn" data-sec="">全部</button>${SECTIONS.map((x) => `<button class="chip-btn" data-sec="${x}" style="--c: var(${SEC_VAR[x]})"><i></i>${x}</button>`).join('')}
       <span class="small muted" id="seat-done"></span>${canEdit ? '<button class="btn sm ghost" id="done-reset" title="清掉「已固定」的標記（位置不會變）">取消固定</button>' : ''}</div>
     ${canEdit ? '<p class="small muted no-print seat-filt-hint">一次點一個或幾個聲部來排，其他聲部會先藏起來；排好按「儲存」，這些聲部就會固定、淡淡地一直顯示，方便排下一個聲部。</p>' : ''}
+    <div id="perc-share" class="perc-share no-print" hidden><b>🥁 打擊位置一樣的曲目</b><span class="small muted">勾選的曲目，打擊樂器會放在同一個位置（跟著樂器、不跟著人，誰打都一樣）。按「套用」會用<b>這首</b>現在的打擊位置。</span>
+      <div class="perc-list">${order.map((x) => `<label><input type="checkbox" value="${x.id}" ${x.id === id ? 'data-self="1"' : ''}> ${esc(x.title)}${x.id === id ? '（這首）' : ''}</label>`).join('')}</div>
+      <button class="btn sm pri" id="perc-apply">套用</button></div>
     <div class="seat-legend">${legend}<span class="seat-zoom no-print"><button class="btn sm ghost" data-zoom="-">－ 縮小</button><button class="btn sm ghost" data-zoom="+">＋ 放大</button></span></div>
     <div id="seat-remote" class="seat-remote no-print" hidden>別人剛儲存了新的座位表，你這邊的調整還沒存。
       <button class="btn sm pri" id="remote-load">看他的版本（放棄我的調整）</button><button class="btn sm ghost" id="remote-keep">保留我的（之後按儲存會蓋掉他的）</button></div>
     <div id="seat-box" class="seat-box"></div>
-    <p id="seat-perc" class="small muted no-print" hidden>🥁 打擊樂器的位置已經跟其他大團曲目一樣（整場固定，跟著樂器不跟著人），確認後按「儲存」。</p>
+    <p id="seat-perc" class="small muted no-print" hidden>🥁 打擊樂器的位置已經跟其他「打擊位置一樣」的曲目同步了，確認後按「儲存」。</p>
     <p id="seat-out" class="small seat-out"></p>
     <p id="seat-miss" class="small seat-miss"></p>
     ${pts.length ? '' : '<p class="muted">這首曲子還沒有設定聲部，先到曲目頁設定編制。</p>'}`;

@@ -752,3 +752,9 @@ input[type="date"]::-webkit-date-and-time-value, input[type="time"]::-webkit-dat
 .piece-card { position: relative; }
 .piece-card .pc-out { position: absolute; top: 8px; right: 8px; width: 26px; height: 26px; border-radius: 50%; border: 1px solid var(--line); background: var(--surface); color: var(--muted); cursor: pointer; font-size: 16px; line-height: 1; }
 .piece-card .pc-out:hover { color: var(--bad); border-color: var(--bad); }
+
+.perc-share { margin: 0 0 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r); background: var(--surface); display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+.perc-share[hidden] { display: none; }
+.perc-list { display: flex; flex-wrap: wrap; gap: 6px 16px; }
+.perc-list label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.seat-svg .seat-u.ghost { opacity: 0.35; pointer-events: none; } .seat-svg .seat-u.ghost .ins { stroke-dasharray: 0.08 0.06; }
