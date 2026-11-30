@@ -971,3 +971,17 @@ test('編制可以排還沒加入網站的人（只存名字）；名字不能�
   assert.equal((await as(B, `select guest_name from part_assignments where guest_name='王曉明'`)).rows.length, 1);  // 社員看得到
   await as(A, `delete from part_assignments where guest_name='王曉明'`);
 });
+
+test('曲目資料夾：幹部可以建、放曲目（一首可以在好幾個資料夾）；社員只能看', async () => {
+  const F = '77777777-7777-7777-7777-777777777771', F2 = '77777777-7777-7777-7777-777777777772';
+  assert.equal((await as(A, `insert into piece_folders (id, name) values ('${F}', '1151公演'), ('${F2}', '絲竹比賽')`)).error, undefined);
+  assert.equal((await as(A, `insert into piece_folder_items (folder_id, piece_id) values ('${F}', '${P1}'), ('${F2}', '${P1}')`)).error, undefined);
+  assert.ok((await as(A, `insert into piece_folder_items (folder_id, piece_id) values ('${F}', '${P1}')`)).error);   // 同一個資料夾不重複
+  assert.ok((await as(B, `insert into piece_folders (name) values ('社員亂建')`)).error);
+  assert.equal((await as(B, `select id from piece_folders`)).rows.length, 2);
+  assert.equal((await as(B, `select piece_id from piece_folder_items`)).rows.length, 2);
+  assert.ok((await as(A, `insert into piece_folders (name) values ('  ')`)).error);
+  await as(A, `delete from piece_folders where id = '${F}'`);
+  assert.equal((await as(A, `select 1 from piece_folder_items`)).rows.length, 1);   // 刪資料夾不會刪曲目
+  assert.equal((await as(A, `select 1 from pieces where id = '${P1}'`)).rows.length, 1);
+});

@@ -737,3 +737,17 @@ input[type="date"]::-webkit-date-and-time-value, input[type="time"]::-webkit-dat
 .imp-n.ok { background: var(--soft); color: var(--accent); }
 .imp-n.guest { border: 1px dashed var(--muted); color: var(--ink); }
 .imp-go { display: flex; justify-content: flex-end; }
+
+/* 曲目資料夾 */
+.pfolder { margin: 0 0 14px; border: 1px solid var(--line); border-radius: var(--r); background: var(--surface); padding: 4px 14px 12px; }
+.pfolder > summary { list-style: none; cursor: pointer; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 10px 0; }
+.pfolder > summary::-webkit-details-marker { display: none; }
+.pfolder > summary::before { content: '▸'; color: var(--muted); transition: transform .15s; } .pfolder[open] > summary::before { transform: rotate(90deg); }
+.pfolder .pf-name { font-weight: 700; font-size: 17px; }
+.pfolder .pf-act { margin-left: auto; display: inline-flex; flex-wrap: wrap; gap: 6px; }
+.pfolder.drop { outline: 2px dashed var(--accent, var(--ink)); outline-offset: 2px; }
+.pfolder.all { background: transparent; }
+.pf-empty { margin: 0 0 6px; }
+.piece-card { position: relative; }
+.piece-card .pc-out { position: absolute; top: 8px; right: 8px; width: 26px; height: 26px; border-radius: 50%; border: 1px solid var(--line); background: var(--surface); color: var(--muted); cursor: pointer; font-size: 16px; line-height: 1; }
+.piece-card .pc-out:hover { color: var(--bad); border-color: var(--bad); }

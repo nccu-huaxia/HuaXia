@@ -22,7 +22,7 @@ const who = (a, rs) => a.user_id ? chipPerson(a.user_id)
 const plainName = (a, rs) => a.user_id ? (state.people.get(a.user_id)?.real_name || nameOf(a.user_id))
   : a.ringer_id ? `${ringerName(rs, a.ringer_id)}（槍手）` : `${a.guest_name}`;
 
-async function editPiece(pc = null) {
+async function editPiece(pc = null, folderId = null) {
   const v = await formDialog({
     title: pc ? '編輯曲目' : '新增曲目', danger: pc ? '刪除' : null,
     fields: [
@@ -37,6 +37,7 @@ async function editPiece(pc = null) {
   if (!v) return;
   if (v.__danger) { await run(() => sb.from('pieces').delete().eq('id', pc.id), '已刪除'); return go('/pieces'); }
   const r = await run(() => pc ? sb.from('pieces').update(v).eq('id', pc.id).select().single() : sb.from('pieces').insert(v).select().single(), '已儲存');
+  if (r && !pc && folderId) await run(() => sb.from('piece_folder_items').insert({ folder_id: folderId, piece_id: r.data.id }));  // 在資料夾裡按「新增曲目」：順便放進這個資料夾
   if (r) { go(`/pieces/${r.data.id}`); render(); }
 }
 
@@ -237,30 +238,97 @@ async function editScore(s) {
   await run(() => sb.from('scores').update(v).eq('id', s.id), '已儲存'); render();
 }
 
+// 資料夾：新增或改名（改名時可以刪除；刪資料夾不會刪曲目）
+async function editFolder(f = null) {
+  const v = await formDialog({ title: f ? '資料夾' : '新增資料夾', submit: f ? '儲存' : '建立', danger: f ? '刪除資料夾' : null,
+    fields: [{ name: 'name', label: '資料夾名稱', required: true, value: f?.name || '', placeholder: '例：1151公演、絲竹比賽', full: true },
+      ...(f ? [{ type: 'note', text: '刪除資料夾只會刪掉這個分類，裡面的曲目還在「全部曲目」。' }] : [])] });
+  if (!v) return;
+  if (v.__danger) await run(() => sb.from('piece_folders').delete().eq('id', f.id), '已刪除資料夾');
+  else if (f) await run(() => sb.from('piece_folders').update({ name: v.name }).eq('id', f.id), '已儲存');
+  else await run(() => sb.from('piece_folders').insert({ name: v.name, sort: Date.now() % 2147483647 }), '已建立資料夾');
+  render();
+}
+// 勾選這個資料夾要放哪些曲目
+async function pickFolderPieces(f, pieces, items) {
+  const cur = items.filter((x) => x.folder_id === f.id).map((x) => x.piece_id);
+  const v = await formDialog({ title: `放進「${f.name}」的曲目`, submit: '儲存',
+    fields: [{ name: 'ids', label: '勾選曲目（一首可以放在好幾個資料夾）', type: 'checks', full: true, value: cur,
+      options: pieces.filter((pc) => !pc.archived || cur.includes(pc.id)).map((pc) => [pc.id, pc.title + (pc.archived ? '（已封存）' : '')]) }] });
+  if (!v) return;
+  const add = v.ids.filter((x) => !cur.includes(x)), del = cur.filter((x) => !v.ids.includes(x));
+  await run(async () => {
+    if (del.length) { const d = await sb.from('piece_folder_items').delete().eq('folder_id', f.id).in('piece_id', del); if (d.error) return d; }
+    return add.length ? sb.from('piece_folder_items').insert(add.map((piece_id) => ({ folder_id: f.id, piece_id }))) : { data: null };
+  }, '已更新資料夾');
+  render();
+}
+
 route('/pieces', async () => {
   const p = state.p;
   const { pieces, parts, asg } = await loadAll();
   const showArch = sessionStorage.getItem('arch') === '1';
   const mineParts = new Set(asg.filter((a) => a.user_id === me()).map((a) => a.part_id));
-  const myPieces = pieces.filter((pc) => (showArch || !pc.archived) && parts.some((pt) => pt.piece_id === pc.id && mineParts.has(pt.id)));
   const list = pieces.filter((pc) => showArch || !pc.archived);
-  const card = (pc) => {
+  // 資料夾（社員以上看得到；槍手只看到自己參與的曲目）
+  const [{ data: folders }, { data: items }] = p.insider
+    ? await Promise.all([sb.from('piece_folders').select('*').order('sort').order('created_at'), sb.from('piece_folder_items').select('*')])
+    : [{ data: [] }, { data: [] }];
+  const fl = folders || [], it = items || [];
+  const card = (pc, folder = null) => {
     const pts = parts.filter((x) => x.piece_id === pc.id);
     const short = pieceShortage(pts, asg);
     const my = pts.filter((pt) => mineParts.has(pt.id)).map((pt) => pt.name);
-    return `<a class="piece-card ${pc.archived ? 'arch' : ''}" href="#/pieces/${pc.id}">
+    return `<a class="piece-card ${pc.archived ? 'arch' : ''}" href="#/pieces/${pc.id}" ${p.officer ? `draggable="true" data-piece="${pc.id}"` : ''}>
+      ${folder && p.officer ? `<button class="pc-out" data-out="${folder.id}" data-piece="${pc.id}" title="移出「${esc(folder.name)}」（曲目不會刪掉）">×</button>` : ''}
       <h3>${esc(pc.title)}</h3><p class="muted small">${esc(pc.composer || '')}${pc.duration_min ? ` · <span class="mono">${pc.duration_min}′</span>` : ''}</p>
       <div class="meta">${my.length ? `<span class="chip acc">我：${esc(my.join('、'))}</span>` : ''}${p.insider ? (short ? `<span class="chip bad">缺 ${short} 人</span>` : pts.length ? '<span class="chip ok">編制齊全</span>' : '<span class="chip">尚未設定編制</span>') : ''}</div></a>`;
   };
+  const isOpen = (k) => { try { return localStorage.getItem('pf-' + k) !== '0'; } catch { return true; } };
+  const folderBox = (f) => {
+    const ids = new Set(it.filter((x) => x.folder_id === f.id).map((x) => x.piece_id));
+    const fp = list.filter((pc) => ids.has(pc.id)), mins = fp.filter((x) => !x.archived).reduce((n, x) => n + (Number(x.duration_min) || 0), 0);
+    return `<details class="pfolder" data-folder="${f.id}" ${isOpen(f.id) ? 'open' : ''}>
+      <summary><span class="pf-name">📁 ${esc(f.name)}</span><span class="muted small">${fp.length} 首${mins ? `・約 <span class="mono">${Math.round(mins)}</span> 分鐘` : ''}</span>
+        ${p.officer ? `<span class="pf-act"><button class="btn sm ghost" data-pick="${f.id}">＋ 加曲目</button><button class="btn sm ghost" data-newin="${f.id}">＋ 新增曲目</button><button class="btn sm ghost" data-fedit="${f.id}">改名／刪除</button></span>` : ''}</summary>
+      ${fp.length ? `<div class="piece-grid">${fp.map((pc) => card(pc, f)).join('')}</div>` : `<p class="muted small pf-empty">${p.officer ? '還沒有曲目：按「＋ 加曲目」勾選，或把下面的曲目拖進來。' : '還沒有曲目。'}</p>`}
+    </details>`;
+  };
   setTimeout(() => {
     $('#add-piece')?.addEventListener('click', () => editPiece());
+    $('#add-folder')?.addEventListener('click', () => editFolder());
     $('#arch')?.addEventListener('click', () => { sessionStorage.setItem('arch', showArch ? '0' : '1'); render(); });
+    $$('details.pfolder').forEach((d) => d.addEventListener('toggle', () => { try { localStorage.setItem('pf-' + d.dataset.folder, d.open ? '1' : '0'); } catch { } }));
+    const stop = (e) => { e.preventDefault(); e.stopPropagation(); };
+    $$('[data-pick]').forEach((b) => b.addEventListener('click', (e) => { stop(e); pickFolderPieces(fl.find((f) => f.id === b.dataset.pick), pieces, it); }));
+    $$('[data-newin]').forEach((b) => b.addEventListener('click', (e) => { stop(e); editPiece(null, b.dataset.newin); }));
+    $$('[data-fedit]').forEach((b) => b.addEventListener('click', (e) => { stop(e); editFolder(fl.find((f) => f.id === b.dataset.fedit)); }));
+    $$('[data-out]').forEach((b) => b.addEventListener('click', async (e) => {
+      stop(e); await run(() => sb.from('piece_folder_items').delete().eq('folder_id', b.dataset.out).eq('piece_id', b.dataset.piece), '已移出資料夾'); render();
+    }));
+    // 電腦：把曲目卡片拖到資料夾上就放進去（手機用「＋ 加曲目」）
+    $$('[draggable="true"][data-piece]').forEach((c) => c.addEventListener('dragstart', (e) => { e.dataTransfer.setData('text/x-piece', c.dataset.piece); e.dataTransfer.effectAllowed = 'copy'; }));
+    $$('details.pfolder').forEach((d) => {
+      d.addEventListener('dragover', (e) => { if (e.dataTransfer.types.includes('text/x-piece')) { e.preventDefault(); d.classList.add('drop'); } });
+      d.addEventListener('dragleave', () => d.classList.remove('drop'));
+      d.addEventListener('drop', async (e) => {
+        e.preventDefault(); d.classList.remove('drop');
+        const pid = e.dataTransfer.getData('text/x-piece'); if (!pid) return;
+        const f = fl.find((x) => x.id === d.dataset.folder);
+        if (it.some((x) => x.folder_id === f.id && x.piece_id === pid)) return toast(`已經在「${f.name}」裡了`);
+        await run(() => sb.from('piece_folder_items').insert({ folder_id: f.id, piece_id: pid }), `已放進「${f.name}」`); render();
+      });
+    });
   });
   const total = list.filter((x) => !x.archived).reduce((n, x) => n + (Number(x.duration_min) || 0), 0);
-  return pageHead('樂譜與編制', `${p.insider ? `本學期 ${list.filter((x) => !x.archived).length} 首・總長約 <span class="mono">${Math.round(total)}</span> 分鐘` : '你參與演出的曲目'}`,
-    `${p.insider ? '<a class="btn sm" href="#/lineup">所有編制</a><a class="btn sm" href="#/seating/tutti">座位表：大團</a><a class="btn sm" href="#/seating/sizhu">座位表：絲竹</a>' : ''}${p.officer ? `<button class="btn ghost sm" id="arch">${showArch ? '隱藏封存' : '顯示封存'}</button><button class="btn pri" id="add-piece">＋ 新增曲目</button>` : ''}`) +
-    (myPieces.length && p.insider ? `<h2 class="section-h">我的曲目</h2><div class="piece-grid">${myPieces.map(card).join('')}</div><h2 class="section-h">全部曲目</h2>` : '') +
-    (list.length ? `<div class="piece-grid">${list.map(card).join('')}</div>` : empty('還沒有曲目', p.officer ? '按「新增曲目」，再為每首曲子設定聲部和排人。' : '幹部建立曲目與編制後會出現在這裡。'));
+  const head = pageHead('樂譜與編制', `${p.insider ? `本學期 ${list.filter((x) => !x.archived).length} 首・總長約 <span class="mono">${Math.round(total)}</span> 分鐘` : '你參與演出的曲目'}`,
+    `${p.insider ? '<a class="btn sm" href="#/lineup">所有編制</a><a class="btn sm" href="#/seating/tutti">座位表：大團</a><a class="btn sm" href="#/seating/sizhu">座位表：絲竹</a>' : ''}${p.officer ? `<button class="btn ghost sm" id="arch">${showArch ? '隱藏封存' : '顯示封存'}</button><button class="btn sm" id="add-folder">＋ 新增資料夾</button><button class="btn pri" id="add-piece">＋ 新增曲目</button>` : ''}`);
+  if (!list.length) return head + empty('還沒有曲目', p.officer ? '按「新增曲目」，再為每首曲子設定聲部和排人。' : '幹部建立曲目與編制後會出現在這裡。');
+  if (!p.insider) return head + `<div class="piece-grid">${list.map((pc) => card(pc)).join('')}</div>`;
+  // 最下面固定一個「全部曲目」
+  return head + fl.map(folderBox).join('') + `<details class="pfolder all" data-folder="all" ${isOpen('all') ? 'open' : ''}>
+      <summary><span class="pf-name">📁 全部曲目</span><span class="muted small">${list.length} 首</span></summary>
+      <div class="piece-grid">${list.map((pc) => card(pc)).join('')}</div></details>`;
 });
 
 route('/pieces/:id', async ({ id }) => {
