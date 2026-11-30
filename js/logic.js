@@ -336,7 +336,39 @@ export function autoSeat(parts, asg, stage = {}) {
   // 超出舞台就以指揮為中心等比縮小
   const maxY = Math.max(CONDUCTOR_Y, ...seats.map((s) => s.y)), maxX = Math.max(0.1, ...seats.map((s) => Math.abs(s.x)));
   const f = Math.min(1, (d - 0.5 - CONDUCTOR_Y) / Math.max(0.1, maxY - CONDUCTOR_Y), (w / 2 - 0.45) / maxX);
-  return pullOnStage(stage, seats.map((s) => ({ ...s, x: r2(s.x * f), y: r2(CONDUCTOR_Y + (s.y - CONDUCTOR_Y) * f) })));
+  return spreadOut(stage, pullOnStage(stage, seats.map((s) => ({ ...s, x: r2(s.x * f), y: r2(CONDUCTOR_Y + (s.y - CONDUCTOR_Y) * f) }))));
+}
+// 位置太擠（人疊在一起、點不到）時互相推開，推出台外的那一步不算
+export const MIN_GAP = 0.8;
+export function spreadOut(stage, seats, iters = 80) {
+  const st = { w: stage.w || 12, d: stage.d || 8, preset: stage.preset };
+  const p = seats.map((s) => ({ ...s }));
+  for (let t = 0; t < iters; t++) {
+    let moved = false;
+    for (let i = 0; i < p.length; i++) for (let j = i + 1; j < p.length; j++) {
+      if (p[i].k === p[j].k) continue;  // 同一個人的打擊樂器可以靠在一起
+      let dx = p[j].x - p[i].x, dy = p[j].y - p[i].y, dd = Math.hypot(dx, dy);
+      if (dd >= MIN_GAP) continue;
+      if (dd < 1e-6) { dx = (j % 2 ? 1 : -1) * 0.01; dy = 0.01; dd = Math.hypot(dx, dy); }
+      const push = (MIN_GAP - dd) / 2 + 0.005, ux = dx / dd, uy = dy / dd;
+      for (const [q, sg] of [[p[i], -1], [p[j], 1]]) {
+        const nx = q.x + sg * ux * push, ny = q.y + sg * uy * push;
+        if (onStage(st, nx, ny) && ny >= 0.3) { q.x = nx; q.y = ny; moved = true; }
+      }
+    }
+    if (!moved) break;
+  }
+  return p.map((q) => ({ ...q, x: r2(q.x), y: r2(q.y) }));
+}
+// 拖完放下時跟別人疊在一起：找最近的空位
+export function nearestFree(stage, seats, i, x, y) {
+  const clash = (cx, cy) => seats.some((q, j) => j !== i && q.k !== seats[i].k && Math.hypot(q.x - cx, q.y - cy) < MIN_GAP - 0.08);
+  if (!clash(x, y)) return { x, y };
+  for (let r = 0.1; r <= 2; r += 0.1) for (let a = 0; a < 360; a += 20) {
+    const cx = x + Math.cos((a * Math.PI) / 180) * r, cy = y + Math.sin((a * Math.PI) / 180) * r;
+    if (cy >= 0.3 && onStage(stage, cx, cy) && !clash(cx, cy)) return { x: r2(cx), y: r2(cy) };
+  }
+  return { x, y };
 }
 // 打擊同一個人負責好幾樣樂器：每樣樂器各有自己的位置，人只畫在第一樣（座位表順序）旁邊
 export const isPercPart = (pt) => !!pt && (pt.section || guessSection(pt.name)) === '打擊';
