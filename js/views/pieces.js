@@ -1,6 +1,6 @@
 import { secsOf, mySecs } from '../core.js';
 import { sb, state, me, route, go, esc, run, toast, formDialog, pageHead, empty, chipPerson, activePeople, nameOf, render, $, $$, DEMO, sectionChip, armDelete } from '../core.js';
-import { parseLineupRows, splitNames, matchPerson, guessPieces, findPartByName, cleanName, shortageOf, pieceShortage, divisiOf, parentChoices, divisiMovePlan, deleteCounts, SECTIONS, guessSection, autoSeat, reconcileSeats, STAGES, parseNeeded, matchPart, partNameFromFile } from '../logic.js';
+import { byTitle, parseLineupRows, splitNames, matchPerson, guessPieces, findPartByName, cleanName, shortageOf, pieceShortage, divisiOf, parentChoices, divisiMovePlan, deleteCounts, SECTIONS, guessSection, autoSeat, reconcileSeats, STAGES, parseNeeded, matchPart, partNameFromFile } from '../logic.js';
 import { seatSvg } from './seating.js';
 
 async function loadAll(pieceId = null) {
@@ -10,7 +10,7 @@ async function loadAll(pieceId = null) {
     pq, sb.from('piece_parts').select('*').order('sort'), sb.from('part_assignments').select('*'),
     state.p.viewAll ? sb.from('ringers').select('id,name,school,status,user_id') : { data: [] },
   ]);
-  return { pieces: pieces.data || [], parts: parts.data || [], asg: asg.data || [], ringers: ringers.data || [] };
+  return { pieces: (pieces.data || []).sort(byTitle), parts: parts.data || [], asg: asg.data || [], ringers: ringers.data || [] };
 }
 // 有分部的聲部展開或收起（這次開著網頁時記住；沒動過的照預設）
 const openVoices = new Map();

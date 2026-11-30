@@ -1,5 +1,5 @@
 import { sb, state, me, route, esc, run, toast, formDialog, pageHead, empty, chipPerson, activePeople, nameOf, sectionChip, fmtDate, render, $, $$ } from '../core.js';
-import { SECTIONS, progressPct } from '../logic.js';
+import { byTitle, SECTIONS, progressPct } from '../logic.js';
 
 const TABS = { classes: '教學班', resources: '教學資源', reports: '練習回報' };
 
@@ -113,7 +113,7 @@ async function reportsTab() {
   const add = async () => {
     const v = await formDialog({ title: '新增練習回報', submit: '送出', fields: [
       { name: 'title', label: '標題', required: true, full: true, placeholder: '例：泰芙努特 B 段 慢速' },
-      { name: 'piece_id', label: '曲目', type: 'select', options: [['', '（基本功／其他）'], ...(pieces || []).map((p) => [p.id, p.title])] },
+      { name: 'piece_id', label: '曲目', type: 'select', options: [['', '（基本功／其他）'], ...(pieces || []).sort(byTitle).map((p) => [p.id, p.title])] },
       { name: 'url', label: '錄音或影片連結', type: 'url', required: true, full: true, placeholder: '雲端硬碟、YouTube（不公開）等' },
       { name: 'note', label: '想請教的地方', type: 'textarea', full: true },
     ] });

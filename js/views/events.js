@@ -1,7 +1,7 @@
 import { secsOf, mySecs } from '../core.js';
 import { sb, state, me, route, go, esc, run, toast, formDialog, armDelete, pageHead, empty, fmtDate, fmtTime, fmtRange, chipPerson, nameOf, sectionChip, render, $, $$, DEMO } from '../core.js';
 import { shrink } from './announcements.js';
-import { KIND_LABEL, LEAVE_LABEL, ATT_LABEL, SECTIONS, sectionsOf, isAttend, eventDefaults, kindsDefaults, kindsLabel, twParts, twWeekday, twToIso, daysFromToday, defaultRollStatus, replyLine, rateLevel } from '../logic.js';
+import { byTitle, KIND_LABEL, LEAVE_LABEL, ATT_LABEL, SECTIONS, sectionsOf, isAttend, eventDefaults, kindsDefaults, kindsLabel, twParts, twWeekday, twToIso, daysFromToday, defaultRollStatus, replyLine, rateLevel } from '../logic.js';
 
 export async function invokeFn(name, body) {
   if (DEMO) return { ok: true };
@@ -38,7 +38,7 @@ export function eventCard(e, { leave } = {}) {
 
 async function pieceOptions() {
   const { data } = await sb.from('pieces').select('id,title').eq('archived', false).order('title');
-  return (data || []).map((p) => [p.id, p.title]);
+  return (data || []).sort(byTitle).map((p) => [p.id, p.title]);
 }
 
 export async function editEvent(ev = null) {
@@ -322,7 +322,7 @@ route('/events/:id', async ({ id }) => {
     }));
   });
 
-  const pieces = (eps || []).map((x) => x.pieces).filter(Boolean);
+  const pieces = (eps || []).map((x) => x.pieces).filter(Boolean).sort(byTitle);
   const exp = roster.filter((r) => r.expected);
   const leaves = roster.filter((r) => r.expected && r.leave_type && !isAttend(r));
   const yes = exp.filter((r) => isAttend(r)).length;

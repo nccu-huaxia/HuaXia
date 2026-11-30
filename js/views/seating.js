@@ -1,6 +1,6 @@
 // 座位表：依編制自動排位，拖曳微調；可以手動加樂器（打名字）；大團／絲竹可以一首一首往下排；幹部與組長可以儲存
 import { sb, state, route, go, esc, run, toast, empty, nameOf, formDialog, $, $$ } from '../core.js';
-import { STAGES, SEAT_STYLES, SECTIONS, autoSeat, reconcileSeats, conductorAt, guessSection, STAND_AHEAD } from '../logic.js';
+import { byTitle, STAGES, SEAT_STYLES, SECTIONS, autoSeat, reconcileSeats, conductorAt, guessSection, STAND_AHEAD } from '../logic.js';
 
 export const ENSEMBLE = { tutti: '大團', sizhu: '絲竹' };
 const isExtra = (s) => String(s.k).startsWith('x:');
@@ -65,7 +65,7 @@ route('/pieces/:id/seating', async ({ id }) => {
   // 同一團（大團／絲竹）本學期的曲目，照曲目頁的順序，可以按上一首／下一首
   const ens = pc.data.ensemble || 'tutti';
   const { data: sameEns } = await sb.from('pieces').select('id,title').eq('ensemble', ens).eq('archived', false).order('title');
-  const order = sameEns || []; const at = order.findIndex((x) => x.id === id);
+  const order = (sameEns || []).sort(byTitle); const at = order.findIndex((x) => x.id === id);
   const prev = at > 0 ? order[at - 1] : null, next = at >= 0 && at < order.length - 1 ? order[at + 1] : null;
   const pts = parts.data || [];
   const myAsg = (asg.data || []).filter((a) => pts.some((x) => x.id === a.part_id));
@@ -242,7 +242,8 @@ route('/pieces/:id/seating', async ({ id }) => {
 
 // 「最終座位表」入口：跳到這團本學期第一首曲子的座位表，之後按下一首往下排
 route('/seating/:ens', async ({ ens }) => {
-  const { data } = await sb.from('pieces').select('id').eq('ensemble', ens).eq('archived', false).order('title').limit(1);
+  const { data: all } = await sb.from('pieces').select('id,title').eq('ensemble', ens).eq('archived', false);
+  const data = (all || []).sort(byTitle).slice(0, 1);
   if (!data?.length) return empty(`${ENSEMBLE[ens] || ''}還沒有曲目`, '先到「樂譜與編制」新增曲目、設定屬於大團或絲竹。', '<a class="btn" href="#/pieces">回曲目</a>');
   setTimeout(() => location.replace(`#/pieces/${data[0].id}/seating`));
   return '';

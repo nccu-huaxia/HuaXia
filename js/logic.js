@@ -445,3 +445,6 @@ export function findPartByName(inst, parts) {
   // 先找名稱完全一樣的，再找別名一樣的，最後忽略括號裡的備註（「梆笛I(第三樂章口笛)」＝「梆笛I」）
   return by(normPart) || by((x) => canonInst(x)) || by((x) => canonInst(x, true)) || null;
 }
+
+// 曲目照名稱排，數字照大小（「2.」排在「10.」前面）：曲名開頭打 1、2、3 就能決定曲序
+export const byTitle = (a, b) => String(a.title || '').localeCompare(String(b.title || ''), 'zh-Hant', { numeric: true });
