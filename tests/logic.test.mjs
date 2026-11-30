@@ -337,14 +337,14 @@ test('古箏、揚琴、打擊樂器佔比較大的位置，自動排位會把�
   assert.ok(Math.abs(x1 - x2) > 1.3 && Math.abs(x2 - x3) > 1.3);  // 古箏兩邊各多留空間
 });
 
-test('打擊：同一個人負責好幾樣樂器時只佔一個位置，樂器往兩側展開', async () => {
+test('打擊：同一個人負責好幾樣樂器時，每樣樂器各有位置，人只畫在第一樣', async () => {
   const { autoSeat, percLead } = await import('../js/logic.js');
   const parts = [{ id: 'a', name: '排鼓', sort: 0 }, { id: 'b', name: '西洋拔', sort: 1 }, { id: 'c', name: '吊拔', sort: 2 }, { id: 'd', name: '小拔', sort: 3 }];
   const asg = [{ part_id: 'a', guest_name: '閎庥' }, { part_id: 'b', guest_name: '閎庥' }, { part_id: 'c', guest_name: '閎庥' }, { part_id: 'd', guest_name: '喆裕' }];
   const s = autoSeat(parts, asg, { w: 12, d: 8 });
   assert.equal(s.length, 4);
-  const h = s.filter((x) => x.k === 'g:閎庥');
-  assert.ok(h.every((x) => x.x === h[0].x && x.y === h[0].y));        // 同一個位置
-  assert.equal(typeof h[0].rot, 'undefined'); assert.equal(typeof h[1].rot, 'number'); assert.notEqual(h[1].rot, h[2].rot);
-  assert.deepEqual(percLead(s, parts).filter((x) => x >= 0).length, 2);  // 另外兩樣跟著第一樣
+  assert.equal(new Set(s.map((x) => x.x + ',' + x.y)).size, 4);       // 各自的位置
+  const lead = percLead(s, parts), first = s.findIndex((x) => x.k === 'g:閎庥');
+  assert.equal(lead[first], -1);
+  assert.deepEqual(lead.filter((x) => x >= 0), [first, first]);       // 另外兩樣只畫樂器
 });

@@ -1,6 +1,6 @@
 // 座位表：依編制自動排位，拖曳微調；可以手動加樂器（打名字）；大團／絲竹可以一首一首往下排；幹部與組長可以儲存
 import { sb, state, route, go, esc, run, toast, empty, nameOf, formDialog, $, $$ } from '../core.js';
-import { byTitle, stageShape, onStage, instFootprint, percLead, groupPercussion, isPercPart, STAGES, SEAT_STYLES, SECTIONS, autoSeat, reconcileSeats, conductorAt, guessSection, STAND_AHEAD } from '../logic.js';
+import { byTitle, stageShape, onStage, instFootprint, percLead, isPercPart, STAGES, SEAT_STYLES, SECTIONS, autoSeat, reconcileSeats, conductorAt, guessSection, STAND_AHEAD } from '../logic.js';
 
 export const ENSEMBLE = { tutti: '大團', sizhu: '絲竹' };
 const isExtra = (s) => String(s.k).startsWith('x:');
@@ -55,7 +55,7 @@ export function seatSvg({ stage, seats, parts, ringers, interactive = false, com
   const lead = percLead(seats, parts);
   const seat = (s, i) => {
     const pt = partOf.get(s.part); const sec = pt?.section || guessSection(pt?.name || s.inst) || '';
-    const L = lead[i], at = L >= 0 ? seats[L] : s, perc = isPercPart(pt);
+    const L = lead[i], at = s, perc = isPercPart(pt);
     const name = seatLabel(s.k, ringers, s) || (isExtra(s) ? '（未填）' : '');
     const inst = isExtra(s) ? (s.inst || '') : (pt?.name || '');
     // 譜架：座位前方（朝指揮）STAND_AHEAD 公尺的一條短線
@@ -66,7 +66,7 @@ export function seatSvg({ stage, seats, parts, ringers, interactive = false, com
     const instLbl = perc && fp && !compact ? `<text class="it" x="${(Math.cos(r) * ic).toFixed(2)}" y="${(Math.sin(r) * ic + 0.05).toFixed(2)}">${esc(inst.slice(0, 6))}</text>` : '';
     const body = L >= 0 ? '' : `<circle r="0.36" /><text class="nm" y="0.06">${esc(compact ? shortName(name) : name.slice(0, 4))}</text>
       ${compact || (perc && fp) ? '' : `<text class="pt" y="-0.46">${esc(inst.slice(0, 5))}</text>`}`;
-    return `<g class="seat ${interactive ? 'drag' : ''} ${isExtra(s) || isGuest(s) ? 'extra' : ''} ${sel === i ? 'sel' : ''} ${out ? 'out' : ''} ${L >= 0 ? 'follow' : ''}" data-i="${i}" data-g="${L >= 0 ? L : i}" transform="translate(${at.x} ${Y(at.y)})" style="--c: var(${SEC_VAR[sec] || '--muted'})">
+    return `<g class="seat ${interactive ? 'drag' : ''} ${isExtra(s) || isGuest(s) ? 'extra' : ''} ${sel === i ? 'sel' : ''} ${out ? 'out' : ''} ${L >= 0 ? 'follow' : ''}" data-i="${i}" transform="translate(${at.x} ${Y(at.y)})" style="--c: var(${SEC_VAR[sec] || '--muted'})">
       <title>${esc(name)}・${esc(inst)}${isGuest(s) ? '（還沒加入網站）' : ''}${out ? '・超出舞台' : ''}</title>
       ${standSvg(ang, interactive, fp)}${instLbl}${body}</g>`;
   };
@@ -125,10 +125,8 @@ route('/pieces/:id/seating', async ({ id }) => {
       seats.push({ ...m, x: free.x, y: free.y });
     }
     missing = []; dirty = true;
-    seats = groupPercussion(seats, pts);
   };
   placeMissing();
-  { const g = groupPercussion(seats, pts); if (JSON.stringify(g) !== JSON.stringify(seats)) { seats = g; dirty = true; } }
   const extras = () => seats.filter(isExtra);
   const reseat = () => { seats = autoSeat(pts, myAsg, st).concat(extras()); missing = []; sel = -1; dirty = true; draw(); };
   const c0 = conductorAt();
@@ -166,6 +164,7 @@ route('/pieces/:id/seating', async ({ id }) => {
         const ip = pts.find((x) => x.id === s.part)?.name || s.inst || '';
         $('#sel-name').textContent = `${seatLabel(s.k, rs, s) || ''}${isGuest(s) ? '（未加入）' : ''}${ip ? '・' + ip : ''}`;
         $('#sel-edit').hidden = !isExtra(s);
+        $('#sel-here').hidden = percLead(seats, pts)[sel] < 0;
       }
     }
     const outN = seats.filter((s) => !onStage(st, s.x, s.y)).length;
@@ -200,8 +199,7 @@ route('/pieces/:id/seating', async ({ id }) => {
     $$('#seat-box .seat').forEach((g) => {
       g.addEventListener('pointerdown', (e) => {
         e.preventDefault(); g.setPointerCapture(e.pointerId); g.classList.add('on');
-        const i = +g.dataset.i, gid = g.dataset.g; let moved = false; const sx0 = e.clientX, sy0 = e.clientY;
-        const mates = $$(`#seat-box .seat[data-g="${gid}"]`);  // 打擊同一個人的樂器一起移動
+        const i = +g.dataset.i; let moved = false; const sx0 = e.clientX, sy0 = e.clientY;
         const move = (ev) => {
           if (!moved && Math.hypot(ev.clientX - sx0, ev.clientY - sy0) < 6) return;
           moved = true;
@@ -209,7 +207,7 @@ route('/pieces/:id/seating', async ({ id }) => {
           const q = pt.matrixTransform(svg.getScreenCTM().inverse());
           const x = Math.max(-st.w / 2 + 0.3, Math.min(st.w / 2 - 0.3, Math.round(q.x * 20) / 20));
           const y = Math.max(0.3, Math.min(st.d - 0.3, Math.round((st.d - q.y) * 20) / 20));
-          for (const m of mates) { const j = +m.dataset.i; seats[j] = { ...seats[j], x, y }; m.setAttribute('transform', `translate(${x} ${st.d - y})`); m.classList.toggle('out', !onStage(st, x, y)); }
+          seats[i] = { ...seats[i], x, y }; g.setAttribute('transform', `translate(${x} ${st.d - y})`); g.classList.toggle('out', !onStage(st, x, y));
           if (!dirty) { dirty = true; $('#seat-state').textContent = '尚未儲存'; }
         };
         const up = (ev) => {
@@ -239,6 +237,11 @@ route('/pieces/:id/seating', async ({ id }) => {
     $('#sel-r')?.addEventListener('click', () => sel >= 0 && rotate(sel, 15));
     $('#sel-reset')?.addEventListener('click', () => sel >= 0 && rotate(sel, null));
     $('#sel-edit')?.addEventListener('click', () => sel >= 0 && editExtra(sel));
+    // 人改坐到這樣樂器旁邊：把它排到同一個人的其他樂器前面
+    $('#sel-here')?.addEventListener('click', () => {
+      const L = percLead(seats, pts)[sel]; if (sel < 0 || L < 0) return;
+      const [it] = seats.splice(sel, 1); seats.splice(L, 0, it); sel = L; dirty = true; draw();
+    });
     $('#sel-x')?.addEventListener('click', () => { sel = -1; draw(); });
     // 換到上一首／下一首：還沒儲存的話先提醒一次
     $$('[data-goto]').forEach((a) => (a.onclick = (e) => {
@@ -283,7 +286,7 @@ route('/pieces/:id/seating', async ({ id }) => {
       <span class="small muted">拖曳圓點調整位置；圓點前的短線是譜架（每個位置連譜架約 1.1 × 1.3 公尺）；點一下位置可以轉方向（也可以直接拖譜架那條線）；虛線圈是還沒加入網站或手動加的人。換舞台或排法會重新排位。</span></div>
     <div id="seat-sel" class="seat-sel no-print" hidden><b id="sel-name"></b>
       <button class="btn sm" id="sel-l" title="逆時針轉 15 度">⟲ 左轉</button><button class="btn sm" id="sel-r" title="順時針轉 15 度">右轉 ⟳</button>
-      <button class="btn sm ghost" id="sel-reset">朝指揮</button><button class="btn sm ghost" id="sel-edit">修改／刪除</button><button class="btn sm ghost" id="sel-x">完成</button></div>` : ''}
+      <button class="btn sm ghost" id="sel-reset">朝指揮</button><button class="btn sm ghost" id="sel-here" title="打擊同一個人負責好幾樣樂器時，人畫在哪一樣旁邊">人坐這裡</button><button class="btn sm ghost" id="sel-edit">修改／刪除</button><button class="btn sm ghost" id="sel-x">完成</button></div>` : ''}
     <div class="seat-legend">${legend}</div>
     <div id="seat-box" class="seat-box"></div>
     <p id="seat-out" class="small seat-out"></p>

@@ -266,16 +266,11 @@ export function autoSeat(parts, asg, stage = {}) {
     }
   }
   const seats = [];
-  // 打擊：同一個人負責好幾樣樂器時只佔一個位置，樂器都畫在他旁邊
-  const slots = [];
-  for (const who of P) { const sl = slots.find((x) => x.k === who.k); if (sl) sl.items.push(who); else slots.push({ k: who.k, part: who.part, items: [who] }); }
-  P.splice(0, P.length, ...slots);
-  const put = (who, x, y) => { for (const it of who.items || [who]) seats.push({ k: it.k, part: it.part, x, y }); };
+  const put = (who, x, y) => seats.push({ k: who.k, part: who.part, x, y });
   // 每個人佔的寬度：一般 1.1 m；古箏、揚琴、打擊樂器依樂器大小（見 instFootprint）
   const partName = new Map(parts.map((p) => [p.id, p.name]));
-  const W1 = (part) => { const f = instFootprint(partName.get(part)); return f ? Math.max(SEAT_GAP, f.w + 0.3) : SEAT_GAP; };
-  const W = (who) => who.items ? Math.max(...who.items.map((x) => W1(x.part))) + 0.6 * (who.items.length - 1) : W1(who.part);
-  const D = (who) => Math.max(0, ...(who.items || [who]).map((x) => instFootprint(partName.get(x.part))?.d || 0));
+  const W = (who) => { const f = instFootprint(partName.get(who.part)); return f ? Math.max(SEAT_GAP, f.w + 0.3) : SEAT_GAP; };
+  const D = (who) => instFootprint(partName.get(who.part))?.d || 0;
   // 一排放幾個人：第一個到最後一個的中心距離不超過 span
   const take = (q, i, span) => { let n = 1, dist = 0; while (i + n < q.length && dist + (W(q[i + n - 1]) + W(q[i + n])) / 2 <= span + 1e-9) { dist += (W(q[i + n - 1]) + W(q[i + n])) / 2; n++; } return n; };
   // 一排的人置中排開，回傳每個人中心的位置（從 -總長/2 開始）
@@ -341,9 +336,9 @@ export function autoSeat(parts, asg, stage = {}) {
   // 超出舞台就以指揮為中心等比縮小
   const maxY = Math.max(CONDUCTOR_Y, ...seats.map((s) => s.y)), maxX = Math.max(0.1, ...seats.map((s) => Math.abs(s.x)));
   const f = Math.min(1, (d - 0.5 - CONDUCTOR_Y) / Math.max(0.1, maxY - CONDUCTOR_Y), (w / 2 - 0.45) / maxX);
-  return groupPercussion(pullOnStage(stage, seats.map((s) => ({ ...s, x: r2(s.x * f), y: r2(CONDUCTOR_Y + (s.y - CONDUCTOR_Y) * f) }))), parts);
+  return pullOnStage(stage, seats.map((s) => ({ ...s, x: r2(s.x * f), y: r2(CONDUCTOR_Y + (s.y - CONDUCTOR_Y) * f) })));
 }
-// 打擊同一個人的好幾樣樂器：位置跟第一樣一樣；後面幾樣沒轉過方向的，往兩側展開（-75°、+75°、-150°…）
+// 打擊同一個人負責好幾樣樂器：每樣樂器各有自己的位置，人只畫在第一樣（座位表順序）旁邊
 export const isPercPart = (pt) => !!pt && (pt.section || guessSection(pt.name)) === '打擊';
 export function percLead(seats, parts) {
   const byId = new Map(parts.map((p) => [p.id, p])), lead = new Map(), out = seats.map(() => -1);
@@ -351,20 +346,7 @@ export function percLead(seats, parts) {
     if (String(s.k).startsWith('x:') || !isPercPart(byId.get(s.part))) return;
     if (lead.has(s.k)) out[i] = lead.get(s.k); else lead.set(s.k, i);
   });
-  return out;  // 每個位置：-1＝自己畫人；其他數字＝跟著那個位置（同一個人）
-}
-export function groupPercussion(seats, parts) {
-  const lead = percLead(seats, parts), c = conductorAt(), n = new Map();
-  return seats.map((s, i) => {
-    const L = lead[i]; if (L < 0) return s;
-    const ld = seats[L], j = (n.get(L) || 0) + 1; n.set(L, j);
-    const t = { ...s, x: ld.x, y: ld.y };
-    if (typeof s.rot !== 'number') {
-      const face = (Math.atan2(-(c.y - ld.y), c.x - ld.x) * 180) / Math.PI, off = 75 * Math.ceil(j / 2) * (j % 2 ? -1 : 1);
-      t.rot = (((face + off) % 360) + 360) % 360;
-    }
-    return t;
-  });
+  return out;  // 每個位置：-1＝人坐這裡；其他數字＝只畫樂器（人坐在那個位置）
 }
 // 樂器佔的地方（公尺；w＝左右寬、d＝人前方的深度），一般樂器回傳 null（只算人＋譜架）
 export function instFootprint(name) {
