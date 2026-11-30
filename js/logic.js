@@ -240,6 +240,7 @@ export const STAGES = {
   room: { label: '社課教室', w: 8, d: 6 },
   hall: { label: '演講廳', w: 12, d: 8 },
   concert: { label: '音樂廳', w: 16, d: 10 },
+  avhall: { label: '藝文中心視聽館', w: 13, d: 7.25 },  // 舞台平面圖：台口寬 13 m、台口到後幕 1.75＋5.5 m（整個舞台區含側台約 292.5 m²）
   custom: { label: '自訂大小', w: 12, d: 8 },
 };
 export const SEAT_STYLES = { arc: '半圓弧形（標準）', rows: '直排（教室）' };
