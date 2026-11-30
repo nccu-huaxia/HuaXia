@@ -1,6 +1,6 @@
 import { secsOf, mySecs } from '../core.js';
 import { sb, state, me, route, go, esc, run, toast, formDialog, pageHead, empty, chipPerson, activePeople, nameOf, render, $, $$, DEMO, sectionChip, armDelete } from '../core.js';
-import { shortageOf, pieceShortage, divisiOf, parentChoices, divisiMovePlan, deleteCounts, SECTIONS, guessSection, autoSeat, reconcileSeats, STAGES, parseNeeded, matchPart, partNameFromFile } from '../logic.js';
+import { parseLineupRows, matchPerson, guessPieces, findPartByName, cleanName, shortageOf, pieceShortage, divisiOf, parentChoices, divisiMovePlan, deleteCounts, SECTIONS, guessSection, autoSeat, reconcileSeats, STAGES, parseNeeded, matchPart, partNameFromFile } from '../logic.js';
 import { seatSvg } from './seating.js';
 
 async function loadAll(pieceId = null) {
@@ -15,7 +15,12 @@ async function loadAll(pieceId = null) {
 // 有分部的聲部展開或收起（這次開著網頁時記住；沒動過的照預設）
 const openVoices = new Map();
 const ringerName = (rs, id) => rs.find((r) => r.id === id)?.name || '槍手';
-const who = (a, rs) => a.user_id ? chipPerson(a.user_id) : `<span class="person ringer">${esc(ringerName(rs, a.ringer_id))}<small>槍手</small></span>`;
+const who = (a, rs) => a.user_id ? chipPerson(a.user_id)
+  : a.ringer_id ? `<span class="person ringer">${esc(ringerName(rs, a.ringer_id))}<small>槍手</small></span>`
+  : `<span class="person guest">${esc(a.guest_name || '')}<small>未加入</small></span>`;
+// 純文字名字（所有編制、列印用）：社員用本名（沒填就用顯示名稱）
+const plainName = (a, rs) => a.user_id ? (state.people.get(a.user_id)?.real_name || nameOf(a.user_id))
+  : a.ringer_id ? `${ringerName(rs, a.ringer_id)}（槍手）` : `${a.guest_name}`;
 
 async function editPiece(pc = null) {
   const v = await formDialog({
@@ -107,12 +112,14 @@ async function assign(part, asg, ringers) {
   const v = await formDialog({
     title: `排人：${part.name}`, submit: '儲存',
     fields: [{ name: 'who', label: `需要 ${part.needed} 人`, type: 'checks', full: true,
-      value: cur.map((a) => a.user_id || 'r:' + a.ringer_id), options: [...people, ...rs],
-      hint: '依組別分區；槍手註冊帳號後會出現在他的組別裡，還沒註冊的列在最後。' }],
+      value: cur.filter((a) => !a.guest_name).map((a) => a.user_id || 'r:' + a.ringer_id), options: [...people, ...rs],
+      hint: '依組別分區；槍手註冊帳號後會出現在他的組別裡，還沒註冊的列在最後。' },
+      ...(cur.some((a) => a.guest_name) ? [{ type: 'note', text: `另外還有還沒加入網站的：${cur.filter((a) => a.guest_name).map((a) => a.guest_name).join('、')}（從 Excel 匯入，這裡不會動到；要改請重新匯入）` }] : [])],
   });
   if (!v) return;
   await run(async () => {
-    const d = await sb.from('part_assignments').delete().eq('part_id', part.id); if (d.error) return d;
+    // 還沒加入網站的人（從 Excel 匯入的名字）這裡不會動到
+    const d = await sb.from('part_assignments').delete().eq('part_id', part.id).is('guest_name', null); if (d.error) return d;
     const rows = v.who.map((x) => x.startsWith('r:') ? { part_id: part.id, ringer_id: x.slice(2) } : { part_id: part.id, user_id: x });
     return rows.length ? sb.from('part_assignments').insert(rows) : d;
   }, '已更新編制');
@@ -337,25 +344,109 @@ route('/pieces/:id', async ({ id }) => {
       <a class="seat-preview" href="#/pieces/${id}/seating">${seatSvg({ stage: seatStage, seats: seatList, parts: pts, ringers, compact: true })}</a></section>` : '');
 });
 
-// 所有編制：本學期每首曲子（分大團、絲竹）誰排在哪個聲部，一頁看完、可以列印
+// 所有編制：本學期每首曲子（分大團、絲竹）誰排在哪個聲部，一頁看完、可以列印；幹部可以匯入 Excel 編制表
+let importDraft = null;  // 讀進來還沒匯入的編制表 [{ sheet, rows, pieceIds }]
+async function loadXlsx() {
+  if (window.XLSX) return window.XLSX;
+  await new Promise((ok, bad) => { const s = document.createElement('script'); s.src = 'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js'; s.onload = ok; s.onerror = bad; document.head.append(s); });
+  return window.XLSX;
+}
+async function readWorkbook(file, pieces) {
+  const XLSX = await loadXlsx();
+  const wb = XLSX.read(await file.arrayBuffer(), { type: 'array' });
+  return wb.SheetNames.map((sheet) => {
+    const rows = parseLineupRows(XLSX.utils.sheet_to_json(wb.Sheets[sheet], { header: 1, defval: '', raw: false }));
+    return { sheet, rows, pieceIds: guessPieces(sheet, pieces) };
+  }).filter((x) => x.rows.length);
+}
+// 匯入一張表到一首曲子：對不到的樂器新增聲部，這首原本的排人整個換成表上的
+async function importToPiece(sheet, piece, parts, ringers) {
+  const people = [...state.people.values()].filter((p) => p.status === 'active');
+  let pts = parts.filter((x) => x.piece_id === piece.id), sort = Math.max(0, ...pts.map((x) => x.sort ?? 0));
+  const rows = [], made = [];
+  for (const r of sheet.rows) {
+    let pt = findPartByName(r.inst, pts);
+    if (!pt) {
+      const n = String(r.names.length);
+      const ins = await sb.from('piece_parts').insert({ piece_id: piece.id, name: r.inst, needed: n, needed_min: r.names.length, sort: ++sort }).select().single();
+      if (ins.error) throw ins.error;
+      pt = ins.data; pts = [...pts, pt]; made.push(r.inst);
+    }
+    for (const n of r.names) {
+      const m = matchPerson(n, people, ringers);
+      const row = { part_id: pt.id, ...m };
+      const key = JSON.stringify(row);
+      if (!rows.some((x) => JSON.stringify(x) === key)) rows.push(row);
+    }
+  }
+  const del = await sb.from('part_assignments').delete().in('part_id', pts.map((x) => x.id));
+  if (del.error) throw del.error;
+  if (rows.length) { const ins = await sb.from('part_assignments').insert(rows); if (ins.error) throw ins.error; }
+  return { people: rows.length, guests: rows.filter((x) => x.guest_name).length, made };
+}
+function importPanel(pieces, ringers) {
+  const live = pieces.filter((pc) => !pc.archived);
+  const people = [...state.people.values()].filter((p) => p.status === 'active');
+  const tag = (n) => { const m = matchPerson(n, people, ringers); return m.guest_name ? `<span class="imp-n guest" title="網站上找不到這個人，會先記名字">${esc(n.name)}</span>` : `<span class="imp-n ok">${esc(n.name)}</span>`; };
+  return `<section class="card imp-panel no-print"><div class="card-head"><h2>匯入編制表</h2><button class="btn sm ghost" id="imp-cancel">取消</button></div>
+    <p class="small muted">每個工作表勾要匯入到哪幾首曲子（已經依名稱猜好）。匯入後，那首曲子<b>原本的排人會整個換成表上的</b>；表上有、網站上沒有的樂器會新增聲部。
+      <span class="imp-n ok">藍字</span>是對到網站帳號的人，<span class="imp-n guest">虛線</span>是還沒加入網站、先記名字的人。</p>
+    ${importDraft.map((sh, i) => `<div class="imp-sheet">
+      <h3>${esc(sh.sheet)}<small class="muted">　${sh.rows.length} 個樂器</small></h3>
+      <div class="imp-pick">${live.map((pc) => `<label class="check"><input type="checkbox" data-imp="${i}" value="${pc.id}" ${sh.pieceIds.includes(pc.id) ? 'checked' : ''}><span>${esc(pc.title)}</span></label>`).join('')}</div>
+      <table class="lineup-t"><tbody>${sh.rows.map((r) => `<tr><th>${esc(r.inst)}</th><td>${r.names.map(tag).join('')}</td></tr>`).join('')}</tbody></table></div>`).join('')}
+    <div class="imp-go"><button class="btn pri" id="imp-go">匯入勾選的曲目</button></div></section>`;
+}
+
 route('/lineup', async () => {
+  const p = state.p;
   const { pieces, parts, asg, ringers } = await loadAll();
   const live = pieces.filter((pc) => !pc.archived);
-  setTimeout(() => $('#lineup-print')?.addEventListener('click', () => window.print()));
+  setTimeout(() => {
+    $('#lineup-print')?.addEventListener('click', () => window.print());
+    $('#imp-file')?.addEventListener('change', async (e) => {
+      const f = e.target.files?.[0]; if (!f) return;
+      try { importDraft = await readWorkbook(f, live); }
+      catch (err) { console.log(err); return toast('讀不到這個檔案，請用 Excel（.xlsx）或 Google 試算表「下載 → Microsoft Excel」', 'bad'); }
+      if (!importDraft.length) { importDraft = null; return toast('檔案裡找不到「樂器＋人名」的表格', 'bad'); }
+      render();
+    });
+    $$('[data-imp]').forEach((c) => (c.onchange = () => {
+      const sh = importDraft[+c.dataset.imp];
+      sh.pieceIds = c.checked ? [...new Set([...sh.pieceIds, c.value])] : sh.pieceIds.filter((x) => x !== c.value);
+    }));
+    $('#imp-cancel')?.addEventListener('click', () => { importDraft = null; render(); });
+    $('#imp-go')?.addEventListener('click', async (e) => {
+      const b = e.currentTarget;
+      const jobs = importDraft.flatMap((sh) => sh.pieceIds.map((id) => [sh, live.find((pc) => pc.id === id)])).filter(([, pc]) => pc);
+      if (!jobs.length) return toast('還沒有勾任何曲目', 'bad');
+      if (!b.dataset.armed) { b.dataset.armed = '1'; b.textContent = `確定匯入 ${jobs.length} 首？原本的排人會被換掉`; return; }
+      b.disabled = true; b.textContent = '匯入中…';
+      let n = 0, g = 0, made = 0;
+      try {
+        for (const [sh, pc] of jobs) { const r = await importToPiece(sh, pc, parts, ringers); n += r.people; g += r.guests; made += r.made.length; }
+        toast(`已匯入 ${jobs.length} 首：${n} 個位置（其中 ${g} 位還沒加入網站）${made ? `，新增 ${made} 個聲部` : ''}`, 'ok');
+        importDraft = null;
+      } catch (err) { console.log(err); toast('匯入到一半失敗：' + (err.message || err), 'bad'); }
+      render();
+    });
+  });
   const block = (pc) => {
     const pts = parts.filter((x) => x.piece_id === pc.id && !x.parent_id);
     const kids = (pt) => parts.filter((x) => x.parent_id === pt.id);
-    const people = (pt) => asg.filter((a) => a.part_id === pt.id).map((a) => who(a, ringers)).join('') || '<span class="muted small">尚未排人</span>';
-    const row = (pt, sub = false) => `<tr class="${sub ? 'sub' : ''}"><th>${sub ? '└ ' : ''}${esc(pt.name)}</th><td>${people(pt)}</td></tr>`;
+    const names = (pt) => asg.filter((a) => a.part_id === pt.id).map((a) => a.guest_name ? `<span class="guest-n" title="還沒加入網站">${esc(plainName(a, ringers))}</span>` : esc(plainName(a, ringers))).join('、') || '<span class="muted small">尚未排人</span>';
+    const row = (pt, sub = false) => `<tr class="${sub ? 'sub' : ''}"><th>${sub ? '└ ' : ''}${esc(pt.name)}</th><td>${names(pt)}</td></tr>`;
     return `<section class="card lineup-piece"><div class="card-head"><h2><a href="#/pieces/${pc.id}">${esc(pc.title)}</a></h2>
         <a class="btn sm no-print" href="#/pieces/${pc.id}/seating">座位表</a></div>
-      ${pts.length ? `<table class="lineup-t"><tbody>${pts.map((pt) => row(pt) + kids(pt).map((k) => row(k, true)).join('')).join('')}</tbody></table>` : '<p class="muted small">還沒有設定聲部。</p>'}</section>`;
+      ${pts.length ? `<table class="lineup-t"><tbody>${pts.map((pt) => (kids(pt).length ? kids(pt).map((k) => row({ ...k, name: pt.name + ' ' + k.name })).join('') : row(pt))).join('')}</tbody></table>` : '<p class="muted small">還沒有設定聲部。</p>'}</section>`;
   };
   const group = (ens, label) => {
     const list = live.filter((pc) => (pc.ensemble || 'tutti') === ens);
     return list.length ? `<h2 class="section-h">${label}（${list.length} 首）</h2><div class="lineup-grid">${list.map(block).join('')}</div>` : '';
   };
+  const actions = `${p.officer ? '<label class="btn no-print">匯入 Excel<input type="file" id="imp-file" accept=".xlsx,.xls,.csv" hidden></label>' : ''}<button class="btn no-print" id="lineup-print">列印</button>`;
   return `<a class="back no-print" href="#/pieces">← 樂譜與編制</a>` +
-    pageHead('所有編制', '本學期每首曲子的聲部與排人', '<button class="btn no-print" id="lineup-print">列印</button>') +
+    pageHead('所有編制', '本學期每首曲子的聲部與排人；<span class="guest-n">虛線底</span>的是還沒加入網站的人', actions) +
+    (importDraft && p.officer ? importPanel(pieces, ringers) : '') +
     (live.length ? group('tutti', '大團') + group('sizhu', '絲竹') : empty('還沒有曲目'));
 });
