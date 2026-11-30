@@ -80,7 +80,7 @@ route('/pieces/:id/seating', async ({ id }) => {
   const pts = parts.data || [];
   const myAsg = (asg.data || []).filter((a) => pts.some((x) => x.id === a.part_id));
   const rs = ringers.data || [];
-  const canEdit = p.officer || p.leader;
+  const canEdit = p.seatEdit;
   const saved = chart.data;
   const st = { preset: 'hall', style: 'arc', ...STAGES.hall, ...(saved?.stage || {}) };
   let seats, missing = [];

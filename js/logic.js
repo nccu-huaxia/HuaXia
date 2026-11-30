@@ -50,6 +50,7 @@ export function perms(roles, active = true) {
     newbie: r.has('newbie'),
     ringerOnly: r.has('ringer') && !insider,
     canTeach: officer || r.has('teacher') || r.has('leader'),
+    seatEdit: officer || r.has('leader') || r.has('teacher'),  // 座位表可以拖曳、儲存（與資料庫 seat_write 一致）
   };
 }
 
