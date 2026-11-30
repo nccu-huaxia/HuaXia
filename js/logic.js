@@ -217,6 +217,14 @@ export function kindsDefaults(kinds, section) {
   };
 }
 
+// 樂譜上常見的英文（縮寫）樂器名換成中文：Timp.＝定音鼓、B.D.＝大鼓、Cym.＝鈸、Glock.＝鋼片琴…（Bass Drum 要在 Bass 之前判斷）
+const EN_INST = [
+  [/\btimp(ani|\.)?/gi, '定音鼓'], [/\bbass\s*drum\b|\bb\.\s*d\.?/gi, '大鼓'], [/\bsnare(\s*drum)?\b|\bs\.\s*d\.?/gi, '小軍鼓'],
+  [/\bsus(p(ended)?)?\.?\s*cym(bals?|\.)?/gi, '吊鈸'], [/\b(crash\s*)?cym(bals?|\.)?/gi, '鈸'], [/\btam-?tam\b|\bgong\b/gi, '鑼'],
+  [/\btamb(ourine|\.)?/gi, '鈴鼓'], [/\btri(angle|\.)?(?![a-z])/gi, '三角鐵'], [/\bglock(enspiel|\.)?/gi, '鋼片琴'],
+  [/\bxylo(phone|\.)?/gi, '木琴'], [/\bw(ood)?\.?\s*b(lock|\.)/gi, '木魚'], [/\bperc(ussion|\.)?/gi, '打擊'],
+];
+export const zhInst = (name) => EN_INST.reduce((t, [re, to]) => t.replace(re, to), String(name || ''));
 // 依檔名／聲部名稱猜組別（批次上傳樂譜用）；回傳 '總譜'、組別名稱或 null（猜不到）
 const SECTION_KEYS = [
   ['吹管', ['笛', '笙', '嗩', '唢', '管子', '簫', '箫', '巴烏', '葫蘆絲', 'dizi', 'sheng', 'suona', 'flute']],
@@ -226,7 +234,7 @@ const SECTION_KEYS = [
   ['打擊', ['打擊', '打击', '鼓', '鑼', '锣', '鈸', '钹', '拔', '鑔', '镲', '鐃', '三角鐵', '木魚', '定音', '鐘琴', '鐵琴', '鋼片', '木琴', '鈴', '梆子', '板', 'perc', 'timp', 'drum']],
 ];
 export function guessSection(name, pieceTitle = '') {
-  let s = String(name || '').replace(/\.[^.]+$/, '');
+  let s = zhInst(String(name || '').replace(/\.(pdf|png|jpe?g|musicxml|mxl|xml|mscz|sib)$/i, ''));
   if (pieceTitle) s = s.split(pieceTitle).join(' ');
   const low = s.toLowerCase();
   if (/總譜|总谱|full\s*score|\bscore\b|\bfull\b/.test(low)) return '總譜';
@@ -391,7 +399,7 @@ const shapeOf = (k) => { const v = INST_SHAPES[k]; return v ? { kind: k === 'sna
 // 座位上的樂器形狀：手動選的形狀（shape）優先，'none' 是只畫譜架；沒選就依名稱判斷
 export function seatFootprint(s, partName = '') { if (s?.shape === 'none') return null; return shapeOf(s?.shape) || instFootprint(partName || s?.inst); }
 export function instFootprint(name) {
-  const n = String(name || '');
+  const n = zhInst(name);
   if (/鍵盤|鋼琴|keyboard|piano/i.test(n)) return { kind: 'keys', w: 1.4, d: 0.45 };
   if (/箏/.test(n)) return { kind: 'zheng', w: 1.65, d: 0.4 };
   if (/揚琴|洋琴/.test(n)) return { kind: 'yangqin', w: 1.2, d: 0.5 };
@@ -549,7 +557,7 @@ const INST_ALIAS = [
   [/^洋琴/, '揚琴'], [/^箏/, '古箏'],
 ];
 export function canonInst(s, dropNote = false) {
-  let t = String(s || '');
+  let t = zhInst(s);
   if (dropNote) t = t.replace(/[（(][^）)]*[）)]/g, '');
   t = normPart(t).replace(/嗩吶/g, '嗩').replace(/(次中|高|中|低)音/g, '$1');
   for (const [re, to] of INST_ALIAS) t = t.replace(re, to);
@@ -588,7 +596,7 @@ export function copySeats(srcSeats, srcParts, dstParts, dstAsg) {
 
 // 打擊樂器「是不是同一樣」：鈸＝拔、雲鑼＝云鑼，括號裡的備註不算，有鋼片琴就算鋼片琴（例：「云鑼（鋼片琴）」＝鋼片琴）
 export function percKey(name) {
-  const raw = String(name || '');
+  const raw = zhInst(name);
   if (/鋼片|鐘琴|鐵琴|glock/i.test(raw)) return '鋼片琴';
   return canonInst(raw, true).replace(/[鈸钹]/g, '拔').replace(/雲/g, '云').replace(/[（(].*$/, '');
 }

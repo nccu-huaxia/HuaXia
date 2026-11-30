@@ -392,3 +392,16 @@ test('打擊同一樣樂器的不同寫法：吊鈸＝吊拔、云鑼（鋼片�
   assert.notEqual(percKey('小拔'), percKey('吊拔'));
   assert.notEqual(percKey('大軍鼓'), percKey('小軍鼓'));
 });
+
+test('英文縮寫的打擊樂器：Timp.＝定音鼓、B.D.＝大鼓（不是低音）、Cym.＝鈸', async () => {
+  const { zhInst, guessSection, instFootprint, percKey } = await import('../js/logic.js');
+  assert.equal(zhInst('Timp.'), '定音鼓');
+  assert.equal(guessSection('Timp.'), '打擊');
+  assert.equal(guessSection('Bass Drum'), '打擊');
+  assert.equal(guessSection('Bass'), '低音');
+  assert.equal(guessSection('二胡1.pdf'), '拉弦');
+  assert.equal(instFootprint('Timp.').kind, 'timpani');
+  assert.equal(percKey('Timp.'), percKey('定音鼓'));
+  assert.equal(percKey('Sus. Cym.'), percKey('吊鈸'));
+  assert.equal(percKey('Glock.'), percKey('鋼片琴'));
+});
