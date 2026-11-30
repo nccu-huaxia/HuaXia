@@ -241,7 +241,8 @@ export const STAGES = {
   room: { label: '社課教室', w: 8, d: 6 },
   hall: { label: '演講廳', w: 12, d: 8 },
   concert: { label: '音樂廳', w: 16, d: 10 },
-  avhall: { label: '藝文中心視聽館', w: 13, d: 7.25 },  // 舞台平面圖：台口寬 13 m、台口到後幕 1.75＋5.5 m（整個舞台區含側台約 292.5 m²）
+  // 舞台平面圖：台口寬 13 m，前緣弧形往觀眾突出 1.75 m，台口線往後 5.5 m 是後幕（寬 11.4 m）（整個舞台區含側台約 292.5 m²）
+  avhall: { label: '藝文中心視聽館', w: 13, d: 7.25, apron: 1.75, backW: 11.4 },
   custom: { label: '自訂大小', w: 12, d: 8 },
 };
 export const SEAT_STYLES = { arc: '半圓弧形（標準）', rows: '直排（教室）' };
@@ -305,9 +306,28 @@ export function autoSeat(parts, asg, stage = {}) {
   // 超出舞台就以指揮為中心等比縮小
   const maxY = Math.max(CONDUCTOR_Y, ...seats.map((s) => s.y)), maxX = Math.max(0.1, ...seats.map((s) => Math.abs(s.x)));
   const f = Math.min(1, (d - 0.5 - CONDUCTOR_Y) / Math.max(0.1, maxY - CONDUCTOR_Y), (w / 2 - 0.45) / maxX);
-  return seats.map((s) => ({ ...s, x: r2(s.x * f), y: r2(CONDUCTOR_Y + (s.y - CONDUCTOR_Y) * f) }));
+  return pullOnStage(stage, seats.map((s) => ({ ...s, x: r2(s.x * f), y: r2(CONDUCTOR_Y + (s.y - CONDUCTOR_Y) * f) })));
 }
 export const conductorAt = () => ({ x: 0, y: r2(CONDUCTOR_Y - 0.55) });
+// 不是長方形的舞台（弧形前緣＋梯形）：回傳形狀，長方形的回傳 null
+export function stageShape(st) { const b = STAGES[st?.preset]; return b?.apron ? { apron: b.apron, backW: b.backW || b.w } : null; }
+// 這個點在不在台面上（y＝離舞台前緣的距離）
+export function onStage(st, x, y) {
+  const w = st.w, d = st.d, sh = stageShape(st), e = 0.02;
+  if (y < -e || y > d + e || Math.abs(x) > w / 2 + e) return false;
+  if (!sh) return true;
+  if (y < sh.apron) return y >= sh.apron * (x / (w / 2)) ** 2 - e;  // 前緣是拋物線弧：中間突出、兩端沒有
+  return Math.abs(x) <= w / 2 - ((y - sh.apron) / (d - sh.apron)) * ((w - sh.backW) / 2) + e;
+}
+// 自動排出來的位置超出台面時，往中間收進來
+export function pullOnStage(st, seats) {
+  if (!stageShape(st)) return seats;
+  return seats.map((s) => {
+    let { x, y } = s;
+    for (let k = 0; k < 80 && !onStage(st, x, y); k++) { x *= 0.97; if (y < (stageShape(st).apron)) y += 0.03; }
+    return { ...s, x: r2(x), y: r2(y) };
+  });
+}
 
 // 已存的座位表與目前編制對齊：還在編制的人保留位置；不在的移除；新加入的回傳在 missing
 export function reconcileSeats(saved, parts, asg) {

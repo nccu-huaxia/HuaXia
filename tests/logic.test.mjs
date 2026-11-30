@@ -306,3 +306,19 @@ test('匯入 Excel 編制表：讀出樂器和人名，略過人數、標題、�
     assert.equal(findPartByName(n, many)?.id, id, n);
   assert.equal(findPartByName('梆笛II(第三樂章小笛)', many), null);
 });
+
+test('藝文中心視聽館的舞台是弧形前緣＋梯形：角落不在台上，自動排位不會排出去', async () => {
+  const { onStage, autoSeat, STAGES } = await import('../js/logic.js');
+  const st = { preset: 'avhall', ...STAGES.avhall, style: 'arc' };
+  assert.ok(onStage(st, 0, 0.1));        // 弧形最前端
+  assert.ok(!onStage(st, 6, 0.3));       // 前排靠邊：弧形外
+  assert.ok(onStage(st, 6.4, 1.8));      // 台口線兩端
+  assert.ok(!onStage(st, 6.2, 7));       // 後幕兩邊比台口窄
+  assert.ok(onStage(st, 5.5, 7));
+  assert.ok(onStage({ preset: 'hall', ...STAGES.hall }, 5.9, 0.1));  // 長方形舞台照舊
+  const parts = ['二胡', '中胡', '大提琴', '柳琴', '琵琶', '中阮', '揚琴', '梆笛', '笙', '嗩吶', '打擊'].map((n, i) => ({ id: 'p' + i, name: n, sort: i }));
+  const asg = parts.flatMap((p) => Array.from({ length: 5 }, (_, j) => ({ part_id: p.id, user_id: p.id + 'u' + j })));
+  const seats = autoSeat(parts, asg, st);
+  assert.equal(seats.length, 55);
+  assert.deepEqual(seats.filter((s) => !onStage(st, s.x, s.y)), []);
+});
