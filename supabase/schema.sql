@@ -1044,7 +1044,8 @@ create policy assign_read on public.part_assignments for select using (public.is
 create policy assign_write on public.part_assignments for all using (public.can_staff_part(part_id)) with check (public.can_staff_part(part_id));
 -- 座位表：看得到曲子的人都看得到；幹部與組長可以調整
 create policy seat_read on public.seating_charts for select using (public.is_insider() or public.in_piece(piece_id));
-create policy seat_write on public.seating_charts for all using (public.is_officer() or public.has_role('leader')) with check (public.is_officer() or public.has_role('leader'));
+-- 座位表：幹部、組長、指導老師（指揮）都能調整與儲存
+create policy seat_write on public.seating_charts for all using (public.is_officer() or public.has_role('leader') or public.has_role('teacher')) with check (public.is_officer() or public.has_role('leader') or public.has_role('teacher'));
 create policy ringer_officer on public.ringers for all using (public.is_officer()) with check (public.is_officer());
 create policy ringer_self on public.ringers for select using (user_id = auth.uid() or public.officer_or_teacher());
 

@@ -296,7 +296,7 @@ test('工具連結：已預設一筆，社員看得到但不能改', async () =>
   assert.equal((await as(A, `select jsonb_array_length(value) n from settings where key='tools'`)).rows[0].n, 1);
 });
 
-test('排人：組長可以排自己組的聲部，不能排別組；座位表組長可以存', async () => {
+test('排人：組長可以排自己組的聲部，不能排別組；座位表組長、指導老師可以存', async () => {
   const L = '00000000-0000-0000-0000-0000000000b2';
   await db.exec(`insert into auth.users values ('${L}','l@x','{}')`);
   await as(A, `update profiles set status='active', section='拉弦' where id='${L}'; insert into user_roles values ('${L}','member'),('${L}','leader');
@@ -307,6 +307,11 @@ test('排人：組長可以排自己組的聲部，不能排別組；座位表�
   assert.equal((await as(L, `insert into seating_charts (piece_id, seats) values ('${P1}', '[]')`)).error, undefined);
   assert.ok((await as(B, `update seating_charts set seats='[1]' where piece_id='${P1}' returning piece_id`)).rows.length === 0);
   assert.equal((await as(B, `select piece_id from seating_charts`)).rows.length, 1);
+  // 指導老師（指揮）也可以調整座位表
+  const T2 = '00000000-0000-0000-0000-0000000000b3';
+  await db.exec(`insert into auth.users values ('${T2}','t2@x','{}')`);
+  await as(A, `update profiles set status='active' where id='${T2}'; insert into user_roles values ('${T2}','teacher')`);
+  assert.equal((await as(T2, `update seating_charts set seats='[2]' where piece_id='${P1}' returning piece_id`)).rows.length, 1);
 });
 
 test('總譜：絲竹曲目只有排進那首曲子的人看得到；大團曲目只有組長、聲部長看得到', async () => {
