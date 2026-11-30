@@ -19,6 +19,11 @@ export function seatLabel(k, ringers, s = null) {
 }
 
 // 畫出座位表（預覽與編輯共用）
+// 雲鑼：方框裡 3×3＋1 面小鑼；鋼片琴：外框裡一排長短不一的金屬片（cy＝左右位移）
+const yunluoSvg = (cy) => `<rect class="ins" x="${X0}" y="${(cy - 0.35).toFixed(2)}" width="0.5" height="0.7" rx="0.04" />` +
+  [[0.12, -0.2], [0.12, 0], [0.12, 0.2], [0.25, -0.2], [0.25, 0], [0.25, 0.2], [0.38, -0.2], [0.38, 0], [0.38, 0.2]].map(([x, y]) => `<circle class="ins-l" cx="${(X0 + x).toFixed(2)}" cy="${(cy + y).toFixed(2)}" r="0.065" />`).join('');
+const glockSvg = (cy) => `<rect class="ins" x="${X0}" y="${(cy - 0.45).toFixed(2)}" width="0.45" height="0.9" rx="0.04" />` +
+  Array.from({ length: 9 }, (_, j) => { const y = cy - 0.38 + j * 0.095, L = 0.36 - j * 0.025; return `<line class="ins-l bar" x1="${(X0 + 0.225 - L / 2).toFixed(2)}" y1="${y.toFixed(2)}" x2="${(X0 + 0.225 + L / 2).toFixed(2)}" y2="${y.toFixed(2)}" />`; }).join('');
 // 樂器的俯視圖（朝 +x 方向演奏，人在原點）：古箏、揚琴、打擊樂器比一般人佔更多地方
 const X0 = 0.42;
 function instShape(f) {
@@ -33,6 +38,9 @@ function instShape(f) {
     case 'drum': return `<circle class="ins" cx="${fx(X0 + f.d / 2)}" cy="0" r="${fx(f.d / 2)}" />`;
     case 'gong': return `<line class="ins-l frame" x1="${fx(X0 + 0.25)}" y1="-0.5" x2="${fx(X0 + 0.25)}" y2="0.5" /><ellipse class="ins" cx="${fx(X0 + 0.25)}" cy="0" rx="0.07" ry="0.38" />`;
     case 'cymbal': return `<circle class="ins" cx="${fx(X0 + 0.22)}" cy="0" r="0.22" /><circle class="ins-l" cx="${fx(X0 + 0.22)}" cy="0" r="0.04" />`;
+    case 'yunluo': return yunluoSvg(0);
+    case 'glock': return glockSvg(0);
+    case 'yunglock': return yunluoSvg(-0.55) + glockSvg(0.5);
     default: return `<rect class="ins" x="${X0}" y="${-f.w / 2}" width="${f.d}" height="${f.w}" rx="0.05" />`;
   }
 }

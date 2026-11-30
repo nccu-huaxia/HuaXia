@@ -223,7 +223,7 @@ const SECTION_KEYS = [
   ['低音', ['大提', '低音提', '倍大提', '低音大提', '革胡', '貝斯', 'cello', 'bass']],
   ['拉弦', ['胡', 'huqin', 'erhu', 'gaohu', 'zhonghu']],
   ['彈撥', ['琵琶', '阮', '柳琴', '揚琴', '扬琴', '箏', '筝', '三弦', '箜篌', 'pipa', 'ruan', 'liuqin', 'yangqin', 'guzheng']],
-  ['打擊', ['打擊', '打击', '鼓', '鑼', '锣', '鈸', '钹', '拔', '鑔', '镲', '鐃', '三角鐵', '木魚', '定音', '鐘琴', '鐵琴', '木琴', '鈴', '梆子', '板', 'perc', 'timp', 'drum']],
+  ['打擊', ['打擊', '打击', '鼓', '鑼', '锣', '鈸', '钹', '拔', '鑔', '镲', '鐃', '三角鐵', '木魚', '定音', '鐘琴', '鐵琴', '鋼片', '木琴', '鈴', '梆子', '板', 'perc', 'timp', 'drum']],
 ];
 export function guessSection(name, pieceTitle = '') {
   let s = String(name || '').replace(/\.[^.]+$/, '');
@@ -388,6 +388,11 @@ export function instFootprint(name) {
   if (/定音鼓/.test(n)) return { kind: 'timpani', w: 2.4, d: 1.3 };
   if (/排鼓/.test(n)) return { kind: 'paigu', w: 1.2, d: 0.6 };
   if (/大鼓|堂鼓/.test(n)) return { kind: 'drum', w: 0.9, d: 0.9 };
+  // 雲鑼（一個架子掛十面小鑼）和鋼片琴（一排金屬片）形狀不同；名稱兩個都有就兩樣都畫
+  const yun = /[雲云]鑼/.test(n), glock = /鋼片|鐘琴|鐵琴/.test(n);
+  if (yun && glock) return { kind: 'yunglock', w: 1.9, d: 0.5 };
+  if (yun) return { kind: 'yunluo', w: 0.7, d: 0.5 };
+  if (glock) return { kind: 'glock', w: 0.9, d: 0.45 };
   if (/鑼/.test(n)) return { kind: 'gong', w: 1.0, d: 0.5 };
   if (/吊[拔鈸钹]|鈸|鐃|镲|拔/.test(n)) return { kind: 'cymbal', w: 0.6, d: 0.45 };
   if (/鼓/.test(n)) return { kind: 'drum', w: 0.6, d: 0.6 };
