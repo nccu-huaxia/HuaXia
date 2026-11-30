@@ -339,7 +339,7 @@ export function autoSeat(parts, asg, stage = {}) {
   return spreadOut(stage, pullOnStage(stage, seats.map((s) => ({ ...s, x: r2(s.x * f), y: r2(CONDUCTOR_Y + (s.y - CONDUCTOR_Y) * f) }))));
 }
 // 位置太擠（人疊在一起、點不到）時互相推開，推出台外的那一步不算
-export const MIN_GAP = 0.8;
+export const MIN_GAP = 0.9;
 export function spreadOut(stage, seats, iters = 80) {
   const st = { w: stage.w || 12, d: stage.d || 8, preset: stage.preset };
   const p = seats.map((s) => ({ ...s }));

@@ -72,7 +72,7 @@ export function seatSvg({ stage, seats, parts, ringers, interactive = false, com
     const title = `<title>${esc(name)}・${esc(inst)}${isGuest(s) ? '（還沒加入網站）' : ''}${out ? '・超出舞台' : ''}</title>`;
     // 分兩層：譜架、樂器在下層；人的圓圈在上層，所以點人一定點得到，不會點到旁邊的譜架或樂器
     return {
-      u: `<g class="seat-u ${cls}" ${attrs}>${title}${standSvg(ang, interactive, fp)}${instLbl}</g>`,
+      u: `<g class="seat-u ${cls}" ${attrs}>${title}${standSvg(ang, interactive && sel === i, fp)}${instLbl}</g>`,
       o: body ? `<g class="seat ${cls}" ${attrs}>${title}${body}</g>` : '',
     };
   };
@@ -123,7 +123,7 @@ route('/pieces/:id/seating', async ({ id }) => {
   let dirty = !saved, savedNow = !!saved, sel = -1;
   // 分聲部排：上面點選要排的聲部（可以多選），只顯示這幾個聲部；儲存後這幾個聲部「固定」，之後淡淡地一直顯示在座位表上
   const filt = new Set(), done = new Set((saved?.stage?.done || []).filter((x) => SECTIONS.includes(x)));
-  let zoom = 1;
+  let zoom = window.innerWidth < 700 ? 2 : 1;  // 手機一打開就放大，人比較好點
   let switchArmed = false, snap = '';  // snap：上次儲存／切換聲部時的座位，用來判斷有沒有排到一半
   const secOfSeat = (q) => { const pt = pts.find((x) => x.id === q.part); return pt?.section || guessSection(pt?.name || q.inst) || ''; };
   const vis = (i) => {
@@ -209,47 +209,57 @@ route('/pieces/:id/seating', async ({ id }) => {
   const bindDrag = () => {
     const svg = $('#seat-box svg');
     const toSvg = (ev) => { const pt = svg.createSVGPoint(); pt.x = ev.clientX; pt.y = ev.clientY; return pt.matrixTransform(svg.getScreenCTM().inverse()); };
-    // 拖譜架（短線）：轉方向，每 5 度一格
-    $$('#seat-box .seat-u .stand .rot').forEach((hd) => {
-      const h = hd.closest('.stand');
-      hd.addEventListener('pointerdown', (e) => {
-        e.preventDefault(); e.stopPropagation(); hd.setPointerCapture(e.pointerId);
-        const g = h.closest('.seat-u'), i = +g.dataset.i;
-        sel = i; $$('#seat-box .sel').forEach((x) => x.classList.remove('sel')); $$(`#seat-box [data-i="${i}"]`).forEach((x) => x.classList.add('sel'));
+    const mark = () => { if (!dirty) { dirty = true; $('#seat-state').textContent = '尚未儲存'; } };
+    // 手指按下去：選「離按的地方最近」的人（不是剛好蓋在最上面的那個），人擠的時候才不會抓到隔壁
+    const pick = (x, y) => {
+      let best = -1, bd = 0.6;
+      seats.forEach((q, i) => {
+        if (vis(i) !== 'on') return;
+        const f = instFootprint(pts.find((p) => p.id === q.part)?.name || q.inst);
+        let dd = Math.hypot(q.x - x, q.y - y);
+        if (f) { const r = (standAngle(q, conductorAt()) * Math.PI) / 180, ic = f.kind === 'timpani' ? 0.9 : f.kind === 'paigu' ? 0.68 : 0.42 + f.d / 2; dd = Math.min(dd, Math.hypot(q.x + Math.cos(r) * ic - x, q.y - Math.sin(r) * ic - y) + 0.15); }
+        if (dd < bd) { bd = dd; best = i; }
+      });
+      return best;
+    };
+    svg.addEventListener('pointerdown', (e) => {
+      const q0 = toSvg(e), x0 = q0.x, y0 = st.d - q0.y;
+      const rotEl = e.target.closest?.('.rot');
+      // 選取中的那個人：拖他的譜架（短線）轉方向，每 5 度一格
+      if (rotEl && sel >= 0) {
+        e.preventDefault(); svg.setPointerCapture(e.pointerId);
+        const i = sel, h = rotEl.closest('.stand');
         const move = (ev) => {
           const q = toSvg(ev), s = seats[i];
           const a = Math.round(((Math.atan2(q.y - (st.d - s.y), q.x - s.x) * 180) / Math.PI) / 5) * 5;
-          s.rot = ((a % 360) + 360) % 360;
-          h.setAttribute('transform', `rotate(${s.rot})`);
-          if (!dirty) { dirty = true; $('#seat-state').textContent = '尚未儲存'; }
+          s.rot = ((a % 360) + 360) % 360; h.setAttribute('transform', `rotate(${s.rot})`); mark();
         };
-        const up = () => { hd.removeEventListener('pointermove', move); hd.removeEventListener('pointerup', up); hd.removeEventListener('pointercancel', up); draw(); };
-        hd.addEventListener('pointermove', move); hd.addEventListener('pointerup', up); hd.addEventListener('pointercancel', up);
-      });
-    });
-    $$('#seat-box .seat, #seat-box .seat-u').forEach((g) => {
-      g.addEventListener('pointerdown', (e) => {
-        e.preventDefault(); g.setPointerCapture(e.pointerId); g.classList.add('on');
-        const i = +g.dataset.i; let moved = false; const sx0 = e.clientX, sy0 = e.clientY;
-        const mates = $$(`#seat-box [data-i="${i}"]`);  // 同一個位置的上下兩層一起動
-        const move = (ev) => {
-          if (!moved && Math.hypot(ev.clientX - sx0, ev.clientY - sy0) < 6) return;
-          moved = true;
-          const pt = svg.createSVGPoint(); pt.x = ev.clientX; pt.y = ev.clientY;
-          const q = pt.matrixTransform(svg.getScreenCTM().inverse());
-          const x = Math.max(-st.w / 2 + 0.3, Math.min(st.w / 2 - 0.3, Math.round(q.x * 20) / 20));
-          const y = Math.max(0.3, Math.min(st.d - 0.3, Math.round((st.d - q.y) * 20) / 20));
-          seats[i] = { ...seats[i], x, y };
-          for (const m of mates) { m.setAttribute('transform', `translate(${x} ${st.d - y})`); m.classList.toggle('out', !onStage(st, x, y)); }
-          if (!dirty) { dirty = true; $('#seat-state').textContent = '尚未儲存'; }
-        };
-        const up = (ev) => {
-          g.classList.remove('on'); g.removeEventListener('pointermove', move); g.removeEventListener('pointerup', up); g.removeEventListener('pointercancel', up);
-          if (moved) { const f = nearestFree(st, seats, i, seats[i].x, seats[i].y); seats[i] = { ...seats[i], ...f }; }  // 放下時疊到別人就挪到旁邊的空位
-          if (ev.type === 'pointerup') { sel = i; draw(); }  // 點一下或拖完：選取這個位置，可以轉方向
-        };
-        g.addEventListener('pointermove', move); g.addEventListener('pointerup', up); g.addEventListener('pointercancel', up);
-      });
+        const up = () => { svg.removeEventListener('pointermove', move); svg.removeEventListener('pointerup', up); svg.removeEventListener('pointercancel', up); draw(); };
+        svg.addEventListener('pointermove', move); svg.addEventListener('pointerup', up); svg.addEventListener('pointercancel', up);
+        return;
+      }
+      const i = pick(x0, y0);
+      if (i < 0) return;  // 按到空白處：讓手機可以捲動
+      e.preventDefault(); svg.setPointerCapture(e.pointerId);
+      const mates = $$(`#seat-box [data-i="${i}"]`); mates.forEach((m) => m.classList.add('on'));
+      const ox = seats[i].x - x0, oy = seats[i].y - y0;  // 手指跟圓心的差距，拖的時候保持
+      let moved = false; const sx0 = e.clientX, sy0 = e.clientY;
+      const move = (ev) => {
+        if (!moved && Math.hypot(ev.clientX - sx0, ev.clientY - sy0) < 8) return;
+        moved = true;
+        const q = toSvg(ev);
+        const x = Math.max(-st.w / 2 + 0.3, Math.min(st.w / 2 - 0.3, Math.round((q.x + ox) * 20) / 20));
+        const y = Math.max(0.3, Math.min(st.d - 0.3, Math.round((st.d - q.y + oy) * 20) / 20));
+        seats[i] = { ...seats[i], x, y };
+        for (const m of mates) { m.setAttribute('transform', `translate(${x} ${st.d - y})`); m.classList.toggle('out', !onStage(st, x, y)); }
+        mark();
+      };
+      const up = (ev) => {
+        svg.removeEventListener('pointermove', move); svg.removeEventListener('pointerup', up); svg.removeEventListener('pointercancel', up);
+        if (moved) { const f = nearestFree(st, seats, i, seats[i].x, seats[i].y); seats[i] = { ...seats[i], ...f }; }  // 放下時疊到別人就挪到旁邊的空位
+        sel = i; draw();  // 點一下或拖完：選取這個位置，可以轉方向
+      };
+      svg.addEventListener('pointermove', move); svg.addEventListener('pointerup', up); svg.addEventListener('pointercancel', up);
     });
   };
 
@@ -334,7 +344,7 @@ route('/pieces/:id/seating', async ({ id }) => {
       <label class="st-custom">寬（公尺）<input id="st-w" type="number" min="4" max="30" step="0.5" value="${st.w}"></label>
       <label class="st-custom">深（公尺）<input id="st-d" type="number" min="3" max="20" step="0.5" value="${st.d}"></label>
       <label>排法<select id="st-style">${styleOpts}</select></label>
-      <span class="small muted">拖曳圓點調整位置；圓點前的短線是譜架（每個位置連譜架約 1.1 × 1.3 公尺）；點一下位置可以轉方向（也可以直接拖譜架那條線）；虛線圈是還沒加入網站或手動加的人。換舞台或排法會重新排位。</span></div>
+      <span class="small muted">拖曳圓點調整位置；圓點前的短線是譜架（每個位置連譜架約 1.1 × 1.3 公尺）；點一下選取，再按「左轉／右轉」或拖他的譜架那條線轉方向；虛線圈是還沒加入網站或手動加的人。換舞台或排法會重新排位。</span></div>
     <div id="seat-sel" class="seat-sel no-print" hidden><b id="sel-name"></b>
       <button class="btn sm" id="sel-l" title="逆時針轉 15 度">⟲ 左轉</button><button class="btn sm" id="sel-r" title="順時針轉 15 度">右轉 ⟳</button>
       <button class="btn sm ghost" id="sel-reset">朝指揮</button><button class="btn sm ghost" id="sel-here" title="打擊同一個人負責好幾樣樂器時，人畫在哪一樣旁邊">人坐這裡</button><button class="btn sm ghost" id="sel-edit">修改／刪除</button><button class="btn sm ghost" id="sel-x">完成</button></div>` : ''}

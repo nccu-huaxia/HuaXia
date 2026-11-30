@@ -517,6 +517,7 @@ input.pick { width: 18px; height: 18px; margin: 0; accent-color: var(--accent); 
 .seat-svg.compact .seat .nm { font-size: 0.22px; }
 .seat-svg .seat .pt { font-size: 0.14px; text-anchor: middle; fill: var(--muted); }
 .seat-svg .seat.drag { cursor: grab; touch-action: none; }
+.seat-svg .stand .rot { pointer-events: all; }
 .seat-svg .seat.on { cursor: grabbing; } .seat-svg .seat.on circle { fill: var(--c); } .seat-svg .seat.on .nm { fill: var(--surface); }
 .seat-preview { display: block; border: 1px solid var(--line); border-radius: var(--r); overflow: hidden; }
 .seat-miss:empty { display: none; } .seat-miss { margin-top: 10px; }
