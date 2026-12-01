@@ -126,8 +126,20 @@ route('/pieces/:id/seating', async ({ id }) => {
   if (!pc.data) return empty('找不到這首曲目', '', '<a class="btn" href="#/pieces">回曲目</a>');
   // 同一團（大團／絲竹）本學期的曲目，照曲目頁的順序，可以按上一首／下一首
   const ens = pc.data.ensemble || 'tutti';
-  const { data: sameEns } = await sb.from('pieces').select('id,title').eq('ensemble', ens).eq('archived', false).order('title');
-  const order = (sameEns || []).sort(byTitle); const at = order.findIndex((x) => x.id === id);
+  // 從資料夾的「座位表」進來：上一首／下一首照資料夾裡的曲目；否則照同一團（大團／絲竹）
+  const { data: allLive } = await sb.from('pieces').select('id,title,ensemble').eq('archived', false);
+  const live = (allLive || []).sort(byTitle);
+  let folder = null, order = live.filter((x) => (x.ensemble || 'tutti') === ens);
+  const fid = (() => { try { return sessionStorage.getItem('seatFolder'); } catch { return null; } })();
+  if (fid) {
+    const [{ data: fd }, { data: fi }] = await Promise.all([sb.from('piece_folders').select('id,name').eq('id', fid).maybeSingle(), sb.from('piece_folder_items').select('piece_id').eq('folder_id', fid)]);
+    const ids = new Set((fi || []).map((x) => x.piece_id));
+    if (fd && ids.has(id)) { folder = fd; order = live.filter((x) => ids.has(x.id)); }
+  }
+  const at = order.findIndex((x) => x.id === id);
+  // 打擊位置一樣：可以勾任何曲目（大團、絲竹都可以）；資料夾／同一團的排前面
+  const inOrder = new Set(order.map((x) => x.id));
+  const shareList = [...order, ...live.filter((x) => !inOrder.has(x.id))];
   const prev = at > 0 ? order[at - 1] : null, next = at >= 0 && at < order.length - 1 ? order[at + 1] : null;
   const pts = parts.data || [];
   const myAsg = (asg.data || []).filter((a) => pts.some((x) => x.id === a.part_id));
@@ -165,7 +177,7 @@ route('/pieces/:id/seating', async ({ id }) => {
   placeMissing();
   // 打擊位置共用：勾選的幾首（同一團）打擊樂器放在同一個位置（跟著樂器、不跟著人）；勾選記在各首座位表的 stage.percShare
   let percSynced = false, percShare = !!saved?.stage?.percShare;
-  const tuttiIds = order.map((x) => x.id);
+  const tuttiIds = shareList.map((x) => x.id);
   const sharedCharts = (T) => T.charts.filter((c) => c.piece_id === id ? percShare : c.stage?.percShare);
   const loadTutti = async () => {
     if (!tuttiIds.length) return { charts: [], parts: [] };
@@ -247,7 +259,7 @@ route('/pieces/:id/seating', async ({ id }) => {
     const ld = percLead(seats, pts), outList = seats.map((q, j) => seatIsOut(st, q, seatFootprint(q, pts.find((p) => p.id === q.part)?.name), ld[j] >= 0) ? j : -1).filter((j) => j >= 0), outN = outList.length;
     const outName = (j) => { const q = seats[j], ip = pts.find((p) => p.id === q.part)?.name || q.inst || ''; return `${seatLabel(q.k, rs, q) || ''}${ip ? '（' + ip + '）' : ''}`; };
     $('#seat-perc').hidden = !percSynced;
-    const pb = $('#perc-share'); if (pb) pb.hidden = !(canEdit && order.length > 1 && filt.has('打擊'));
+    const pb = $('#perc-share'); if (pb) pb.hidden = !(canEdit && shareList.length > 1 && filt.has('打擊'));
     $('#seat-out').innerHTML = outN ? `⚠ 有 ${outN} 個位置超出舞台（紅色）：${esc(outList.map(outName).join('、'))}，請拖回台上` : '';
     $('#seat-miss').innerHTML = missing.length ? `<b>還沒排進座位：</b>${missing.map((m) => esc(seatLabel(m.k, rs))).join('、')}${canEdit ? ' <button class="btn sm" id="place-miss">放進座位表</button>' : ''}` : '';
     $('#seat-state').textContent = dirty ? (canEdit ? '尚未儲存' : '') : (savedNow ? '已儲存' : '');
@@ -434,7 +446,7 @@ route('/pieces/:id/seating', async ({ id }) => {
         const lay = percLayout([{ seats, updated_at: '9999' }], pts);
         const [{ data: allAsg }, T] = await Promise.all([sb.from('part_assignments').select('*'), loadTutti()]);
         let n = 0;
-        for (const x of order) {
+        for (const x of shareList) {
           if (x.id === id) continue;
           const c = T.charts.find((q) => q.piece_id === x.id), on = want.has(x.id);
           if (!c && !on) continue;
@@ -512,7 +524,7 @@ route('/pieces/:id/seating', async ({ id }) => {
   const legend = SECTIONS.map((s) => `<span class="lg" style="--c: var(${SEC_VAR[s]})"><i></i>${s}</span>`).join('');
   const nav = order.length > 1 && at >= 0 ? `<nav class="seat-nav no-print">
       ${prev ? `<a class="btn sm" data-goto href="#/pieces/${prev.id}/seating">← ${esc(prev.title)}</a>` : '<span></span>'}
-      <span class="small muted">${ENSEMBLE[ens]}・第 ${at + 1}／${order.length} 首</span>
+      <span class="small muted">${folder ? `📁 ${esc(folder.name)}` : ENSEMBLE[ens]}・第 ${at + 1}／${order.length} 首${folder ? `・<a href="#/seating/${ens}" class="muted">改看全部${ENSEMBLE[ens]}</a>` : ''}</span>
       ${next ? `<a class="btn sm" data-goto href="#/pieces/${next.id}/seating">${esc(next.title)} →</a>` : '<span></span>'}</nav>` : '';
   return `<a class="back no-print" href="#/pieces/${id}">← ${esc(pc.data.title)}</a>${nav}
     <div class="page-head"><div><h1>座位表</h1><div class="sub">${ENSEMBLE[ens]}・${esc(pc.data.title)}・${seats.length + missing.length} 個位置<span id="seat-state" class="chip"></span></div></div>
@@ -531,7 +543,7 @@ route('/pieces/:id/seating', async ({ id }) => {
       <span class="small muted" id="seat-done"></span>${canEdit ? '<button class="btn sm ghost" id="done-reset" title="清掉「已固定」的標記（位置不會變）">取消固定</button>' : ''}</div>
     ${canEdit ? '<p class="small muted no-print seat-filt-hint">一次點一個或幾個聲部來排，其他聲部會先藏起來；排好按「儲存」，這些聲部就會固定、淡淡地一直顯示，方便排下一個聲部。</p>' : ''}
     <div id="perc-share" class="perc-share no-print" hidden><b>🥁 打擊位置一樣的曲目</b><span class="small muted">勾選的曲目，打擊樂器會放在同一個位置（跟著樂器、不跟著人，誰打都一樣）。按「套用」會用<b>這首</b>現在的打擊位置。</span>
-      <div class="perc-list">${order.map((x) => x.id === id ? `<label class="self"><input type="checkbox" checked disabled> ${esc(x.title)}（這首，一定包含）</label>` : `<label><input type="checkbox" value="${x.id}"> ${esc(x.title)}</label>`).join('')}</div>
+      <div class="perc-list">${shareList.map((x) => x.id === id ? `<label class="self"><input type="checkbox" checked disabled> ${esc(x.title)}（這首，一定包含）</label>` : `<label><input type="checkbox" value="${x.id}"> ${esc(x.title)}${(x.ensemble || 'tutti') !== ens ? `<span class="muted small">（${ENSEMBLE[x.ensemble || 'tutti']}）</span>` : ''}</label>`).join('')}</div>
       <button class="btn sm pri" id="perc-apply">套用</button></div>
     <div class="seat-legend">${legend}<span class="seat-zoom no-print"><button class="btn sm ghost" data-zoom="-">－ 縮小</button><button class="btn sm ghost" data-zoom="+">＋ 放大</button></span></div>
     <div id="seat-remote" class="seat-remote no-print" hidden>別人剛儲存了新的座位表，你這邊的調整還沒存。
@@ -544,7 +556,18 @@ route('/pieces/:id/seating', async ({ id }) => {
 });
 
 // 「最終座位表」入口：跳到這團本學期第一首曲子的座位表，之後按下一首往下排
+// 資料夾的座位表：記住是從哪個資料夾來的，打開資料夾裡第一首
+route('/seating/folder/:fid', async ({ fid }) => {
+  const [{ data: fi }, { data: all }] = await Promise.all([sb.from('piece_folder_items').select('piece_id').eq('folder_id', fid), sb.from('pieces').select('id,title').eq('archived', false)]);
+  const ids = new Set((fi || []).map((x) => x.piece_id));
+  const first = (all || []).filter((x) => ids.has(x.id)).sort(byTitle)[0];
+  if (!first) return empty('這個資料夾還沒有曲目', '先在「樂譜與編制」把曲目加進這個資料夾。', '<a class="btn" href="#/pieces">回曲目</a>');
+  try { sessionStorage.setItem('seatFolder', fid); } catch { }
+  setTimeout(() => location.replace(`#/pieces/${first.id}/seating`));
+  return '';
+});
 route('/seating/:ens', async ({ ens }) => {
+  try { sessionStorage.removeItem('seatFolder'); } catch { }
   const { data: all } = await sb.from('pieces').select('id,title').eq('ensemble', ens).eq('archived', false);
   const data = (all || []).sort(byTitle).slice(0, 1);
   if (!data?.length) return empty(`${ENSEMBLE[ens] || ''}還沒有曲目`, '先到「樂譜與編制」新增曲目、設定屬於大團或絲竹。', '<a class="btn" href="#/pieces">回曲目</a>');
