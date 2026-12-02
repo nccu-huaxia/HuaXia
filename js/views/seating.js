@@ -236,7 +236,9 @@ route('/pieces/:id/seating', async ({ id }) => {
   // 打擊位置共用：勾選的幾首（同一團）打擊樂器放在同一個位置（跟著樂器、不跟著人）；勾選記在各首座位表的 stage.percShare
   let percSynced = false, percShare = !!saved?.stage?.percShare;
   const tuttiIds = shareList.map((x) => x.id);
-  const sharedCharts = (T) => T.charts.filter((c) => c.piece_id === id ? percShare : c.stage?.percShare);
+  // 平常的同步（儲存、打開、重排、淡色樂器）只在同一團裡：拉絲竹的打擊樂器，大團不會跟著動；跨團只在按「套用」時複製一次
+  const ensOf = new Map(shareList.map((x) => [x.id, x.ensemble || 'tutti']));
+  const sharedCharts = (T) => T.charts.filter((c) => (c.piece_id === id ? percShare : c.stage?.percShare) && ensOf.get(c.piece_id) === ens);
   const loadTutti = async () => {
     if (!tuttiIds.length) return { charts: [], parts: [] };
     const [c, q] = await Promise.all([
@@ -665,7 +667,7 @@ route('/pieces/:id/seating', async ({ id }) => {
       <button class="chip-btn" data-sec="">全部</button>${SECTIONS.map((x) => `<button class="chip-btn" data-sec="${x}" style="--c: var(${SEC_VAR[x]})"><i></i>${x}</button>`).join('')}
       <span class="small muted" id="seat-done"></span>${canEdit ? '<button class="btn sm ghost" id="done-reset" title="清掉「已固定」的標記（位置不會變）">取消固定</button>' : ''}</div>
     ${canEdit ? '<p class="small muted no-print seat-filt-hint">一次點一個或幾個聲部來排，其他聲部會先藏起來；排好按「儲存」，這些聲部就會固定、淡淡地一直顯示，方便排下一個聲部。</p>' : ''}
-    <div id="perc-share" class="perc-share no-print" hidden><b>🥁 打擊位置一樣的曲目</b><span class="small muted">勾選的曲目，打擊樂器會放在同一個位置（跟著樂器、不跟著人，誰打都一樣）。按「套用」會用<b>這首</b>現在的打擊位置。</span>
+    <div id="perc-share" class="perc-share no-print" hidden><b>🥁 打擊位置一樣的曲目</b><span class="small muted">勾選的曲目，打擊樂器會放在同一個位置（跟著樂器、不跟著人，誰打都一樣）。按「套用」會用<b>這首</b>現在的打擊位置。之後同一團的曲目會一直保持一樣；另一團（大團／絲竹）只在按「套用」時複製一次，之後各改各的。</span>
       <div class="perc-list">${shareList.map((x) => x.id === id ? `<label class="self"><input type="checkbox" checked disabled> ${esc(x.title)}（這首，一定包含）</label>` : `<label><input type="checkbox" value="${x.id}"> ${esc(x.title)}${(x.ensemble || 'tutti') !== ens ? `<span class="muted small">（${ENSEMBLE[x.ensemble || 'tutti']}）</span>` : ''}</label>`).join('')}</div>
       <button class="btn sm pri" id="perc-apply">套用</button></div>
     <div class="seat-legend">${legend}<span class="seat-zoom no-print"><button class="btn sm ghost" data-zoom="-">－ 縮小</button><button class="btn sm ghost" data-zoom="+">＋ 放大</button></span></div>
