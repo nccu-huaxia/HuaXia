@@ -589,7 +589,7 @@ export function copySeats(srcSeats, srcParts, dstParts, dstAsg) {
     if (out.some((o) => o.k === w.k && o.part === w.part)) continue;
     const i = pickFrom(w, pass); if (i < 0) continue;
     used.add(i); const s = srcSeats[i];
-    out.push({ k: w.k, part: w.part, x: s.x, y: s.y, ...(typeof s.rot === 'number' ? { rot: s.rot } : {}) });
+    out.push({ k: w.k, part: w.part, x: s.x, y: s.y, ...(typeof s.rot === 'number' ? { rot: s.rot } : {}), ...(typeof s.px === 'number' ? { px: s.px, py: s.py } : {}) });
   }
   for (const s of srcSeats) if (String(s.k).startsWith('x:')) out.push({ ...s, k: 'x:' + Math.random().toString(36).slice(2, 10) });
   return { seats: out, placed: out.filter((s) => !String(s.k).startsWith('x:')).length, total: want.length };
@@ -628,6 +628,7 @@ export function applyPercLayout(seats, parts, layout) {
     if (!list || n >= list.length) return s;
     used.set(k, n + 1);
     const L = list[n], t = { ...s, x: L.x, y: L.y };
+    if (typeof s.px !== 'number' && (s.x !== L.x || s.y !== L.y)) { t.px = s.x; t.py = s.y; }  // 樂器搬過去，人留在原本的位置
     if (typeof L.rot === 'number') t.rot = L.rot; else delete t.rot;
     if (t.x !== s.x || t.y !== s.y || t.rot !== s.rot) changed = true;
     return t;

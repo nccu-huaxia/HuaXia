@@ -375,7 +375,7 @@ test('大團打擊樂器整場位置固定：跟著樂器（聲部名稱），�
   assert.deepEqual(lay.get('小拔'), [{ x: 1, y: 7, name: '小拔' }]);   // C 比較新
   const r = applyPercLayout([{ k: 'g:丁', part: 'b1', x: 0, y: 3 }, { k: 'u:x', part: 'b2', x: 2, y: 2 }], parts, lay);
   assert.ok(r.changed);
-  assert.deepEqual(r.seats[0], { k: 'g:丁', part: 'b1', x: -4, y: 6, rot: 10 });   // 換人打，定音鼓還在原位
+  assert.deepEqual(r.seats[0], { k: 'g:丁', part: 'b1', x: -4, y: 6, rot: 10, px: 0, py: 3 });   // 換人打，定音鼓還在原位；人留在自己的位置
   assert.deepEqual(r.seats[1], { k: 'u:x', part: 'b2', x: 2, y: 2 });               // 不是打擊的不動
   assert.equal(applyPercLayout(r.seats, parts, lay).changed, false);
   const { percGhosts } = await import('../js/logic.js');

@@ -51,6 +51,8 @@ const standSvg = (ang, interactive, f = null, noStand = false) => {
   const sx = standDist(f);
   return `<g class="stand" transform="rotate(${ang.toFixed(1)})">${instShape(f)}${noStand ? '' : `<line x1="${sx.toFixed(2)}" y1="-0.22" x2="${sx.toFixed(2)}" y2="0.22" />`}${interactive ? `<rect class="rot" x="${(sx - 0.18).toFixed(2)}" y="-0.32" width="0.36" height="0.64" />` : ''}</g>`;
 };
+// 打擊：樂器、譜架固定在原地，人可以另外移動（人的位置記在 px、py；沒記就跟樂器同一點）
+export const personAt = (s) => ({ x: typeof s.px === 'number' ? s.px : s.x, y: typeof s.py === 'number' ? s.py : s.y });
 // 小樂器放在打擊桌上：seat.onTable＝那張桌子（座位表上的一個位置）的 seatId；樂器名稱改寫在桌上，自己不畫形狀
 export function tableOf(seats, i) {
   const t = seats[i]?.onTable; if (!t) return -1;
@@ -110,7 +112,11 @@ export function seatSvg({ stage, seats, parts, ringers, interactive = false, com
     const names = [...(onIt.length && !s.noPerson ? [inst] : onIt.length ? [] : [inst]), ...onIt.map((j) => { const q = seats[j]; return isExtra(q) ? q.inst || '' : partOf.get(q.part)?.name || ''; })];
     // 打擊桌上有人在打（不是只放著）：譜架畫在桌子前面，跟著桌子；打的人自己不再畫譜架
     const hostStand = onIt.some((j) => lead[j] < 0 && !seats[j].noPerson && !seats[j].noStand);
-    const instLbl = ((perc || solo) && fp && !compact) || onIt.length ? names.map((nm, k) => `<text class="it" x="${(Math.cos(r) * ic).toFixed(2)}" y="${(Math.sin(r) * ic + 0.05 + (k - (names.length - 1) / 2) * 0.17).toFixed(2)}">${esc(String(nm).slice(0, 6))}</text>`).join('') : '';
+    const instLbl = (((perc || solo) && fp && !compact) || onIt.length ? names.map((nm, k) => `<text class="it" x="${(Math.cos(r) * ic).toFixed(2)}" y="${(Math.sin(r) * ic + 0.05 + (k - (names.length - 1) / 2) * 0.17).toFixed(2)}">${esc(String(nm).slice(0, 6))}</text>`).join('') : '')
+      // 打擊樂器下面小字寫這首是誰打
+      + (perc && fp && !solo && !onIt.length && !compact && name ? `<text class="it-p" x="${(Math.cos(r) * ic).toFixed(2)}" y="${(Math.sin(r) * ic + 0.22).toFixed(2)}">${esc(name.slice(0, 4))}</text>` : '');
+    const detach = perc && L < 0 && !solo;  // 打擊的人：圓圈畫在人的位置，樂器留在原地
+    const pp = detach ? personAt(s) : at;
     const body = solo && onT ? '' : solo ? (fp ? '' : `<rect class="solo-mk" x="-0.3" y="-0.2" width="0.6" height="0.4" rx="0.06" /><text class="it" y="0.05">${esc(inst.slice(0, 5))}</text>`) : L >= 0 ? '' : `<circle r="0.36" /><text class="nm" y="0.06">${esc(compact ? shortName(name) : name.slice(0, 4))}</text>
       ${compact || (perc && fp) || onT ? '' : `<text class="pt" y="-0.46">${esc(inst.slice(0, 5))}</text>`}`;
     const cls = `${interactive ? 'drag' : ''} ${isExtra(s) || isGuest(s) ? 'extra' : ''} ${sel === i ? 'sel' : ''} ${out ? 'out' : ''} ${L >= 0 ? 'follow' : ''} ${vis && vis(i) === 'dim' ? 'dim' : ''}`;
@@ -119,7 +125,7 @@ export function seatSvg({ stage, seats, parts, ringers, interactive = false, com
     // 分兩層：譜架、樂器在下層；人的圓圈在上層，所以點人一定點得到，不會點到旁邊的譜架或樂器
     return {
       u: `<g class="seat-u ${cls}" ${attrs}>${title}${standSvg(ang, interactive && sel === i, fp, pj >= 0 || (solo && !hostStand) || !!s.noStand || onT)}${pj > i ? sharedStand(s, seats[pj]) : ''}${instLbl}</g>`,
-      o: body ? `<g class="seat ${cls}" ${attrs}>${title}${body}</g>` : '',
+      o: body ? `<g class="seat ${cls}" data-i="${i}" transform="translate(${pp.x} ${Y(pp.y)})" style="--c: var(${SEC_VAR[sec] || '--muted'})">${title}${body}</g>` : '',
     };
   };
   // 共用的譜架：兩人中間、朝兩人平均的方向往前，畫寬一點
@@ -131,6 +137,18 @@ export function seatSvg({ stage, seats, parts, ringers, interactive = false, com
     const mx = (Math.cos(ra) * da + (b.x - a.x) + Math.cos(rb) * db) / 2, my = (Math.sin(ra) * da - (b.y - a.y) + Math.sin(rb) * db) / 2;
     return `<g class="stand shared" transform="translate(${mx.toFixed(2)} ${my.toFixed(2)}) rotate(${ang.toFixed(1)})"><line x1="0" y1="-0.32" x2="0" y2="0.32" /></g>`;
   };
+  // 選取打擊的人或樂器：用虛線連起這個人和他這首要打的每樣樂器
+  const links = (() => {
+    if (sel < 0 || !seats[sel] || !isPercPart(partOf.get(seats[sel].part))) return '';
+    const k = seats[sel].k, li = seats.findIndex((q, j) => q.k === k && lead[j] < 0 && isPercPart(partOf.get(q.part)));
+    if (li < 0) return '';
+    const P = personAt(seats[li]);
+    return seats.map((q, j) => {
+      if (q.k !== k || !isPercPart(partOf.get(q.part))) return '';
+      const f = seatFootprint(q, partOf.get(q.part)?.name), r = (standAngle(q, c) * Math.PI) / 180, ic = f ? instCenter(f) : 0;
+      return `<line class="plink" x1="${P.x}" y1="${Y(P.y)}" x2="${(q.x + Math.cos(r) * ic).toFixed(2)}" y2="${(Y(q.y) + Math.sin(r) * ic).toFixed(2)}" />`;
+    }).join('');
+  })();
   // 跟著別人的樂器先畫，人的圓圈畫在最上面
   const order = seats.map((_, i) => i).sort((a, b) => (lead[b] >= 0) - (lead[a] >= 0));
   // 舞台輪廓：長方形，或弧形前緣＋梯形（藝文中心視聽館）
@@ -149,7 +167,7 @@ export function seatSvg({ stage, seats, parts, ringers, interactive = false, com
     <g class="cond" transform="translate(${c.x} ${Y(c.y)})"><rect x="-0.35" y="-0.22" width="0.7" height="0.44" rx="0.08" /><text y="0.065">指揮</text></g>
     ${ghosts.map((g) => { const f = instFootprint(g.name), ang = standAngle(g, conductorAt()), r = (ang * Math.PI) / 180, ic = f ? instCenter(f) : 0.5;
       return `<g class="seat-u ghost" transform="translate(${g.x} ${Y(g.y)})" style="--c: var(--s-perc)"><title>${esc(g.name)}（這首沒有，但還擺在台上）</title>${standSvg(ang, false, f)}<text class="it" x="${(Math.cos(r) * ic).toFixed(2)}" y="${(Math.sin(r) * ic + 0.05).toFixed(2)}">${esc(String(g.name).slice(0, 6))}</text></g>`; }).join('')}
-    ${(() => { const g = order.filter((i) => !vis || vis(i) !== 'hide').map((i) => seat(seats[i], i)); return g.map((x) => x.u).join('') + g.map((x) => x.o).join(''); })()}
+    ${(() => { const g = order.filter((i) => !vis || vis(i) !== 'hide').map((i) => seat(seats[i], i)); return g.map((x) => x.u).join('') + links + g.map((x) => x.o).join(''); })()}
   </svg>`;
 }
 
@@ -321,17 +339,24 @@ route('/pieces/:id/seating', async ({ id }) => {
     const mark = () => { if (!dirty) { dirty = true; $('#seat-state').textContent = '尚未儲存'; } };
     // 手指按下去：選「離按的地方最近」的人（不是剛好蓋在最上面的那個），人擠的時候才不會抓到隔壁
     const ldNow = percLead(seats, pts);
+    // 回傳 [位置, 抓到的是什麼]：'p'＝打擊的人（只動人）、'inst'＝打擊的樂器（只動樂器和譜架）、'all'＝一般的人（人和譜架一起動）
+    const isPercSeat = (q) => isPercPart(pts.find((p) => p.id === q.part));
     const pick = (x, y) => {
-      let best = -1, bd = 0.45;  // 只認按在圓圈（或樂器）上的，按旁邊空白不會抓到人
+      let best = -1, bd = 0.45, role = 'all';  // 只認按在圓圈（或樂器）上的，按旁邊空白不會抓到人
       seats.forEach((q, i) => {
         if (vis(i) !== 'on') return;
         if (tableOf(seats, i) >= 0 && (q.noPerson || ldNow[i] >= 0)) return;  // 放在打擊桌上、沒有人的樂器：看不到，不能抓（拖桌子就好）
-        const f = seatFootprint(q, pts.find((p) => p.id === q.part)?.name);
-        let dd = Math.hypot(q.x - x, q.y - y);
-        if (f) { const r = (standAngle(q, conductorAt()) * Math.PI) / 180, ic = f.kind === 'timpani' ? 0.9 : f.kind === 'paigu' ? 0.68 : 0.42 + f.d / 2; dd = Math.min(dd, Math.hypot(q.x + Math.cos(r) * ic - x, q.y - Math.sin(r) * ic - y) + 0.15); }
-        if (dd < bd) { bd = dd; best = i; }
+        const f = tableOf(seats, i) >= 0 ? null : seatFootprint(q, pts.find((p) => p.id === q.part)?.name);
+        const perc = isPercSeat(q) && !q.noPerson;
+        const cand = [];
+        if (perc) {
+          if (ldNow[i] < 0) { const P = personAt(q); cand.push([Math.hypot(P.x - x, P.y - y), 'p']); }
+          cand.push([Math.hypot(q.x - x, q.y - y) + 0.1, 'inst']);
+        } else cand.push([Math.hypot(q.x - x, q.y - y), 'all']);
+        if (f) { const r = (standAngle(q, conductorAt()) * Math.PI) / 180, ic = f.kind === 'timpani' ? 0.9 : f.kind === 'paigu' ? 0.68 : 0.42 + f.d / 2; cand.push([Math.hypot(q.x + Math.cos(r) * ic - x, q.y - Math.sin(r) * ic - y) + 0.15, perc ? 'inst' : 'all']); }
+        for (const [dd, rl] of cand) if (dd < bd) { bd = dd; best = i; role = rl; }
       });
-      return best;
+      return [best, role];
     };
     svg.addEventListener('pointerdown', (e) => {
       const q0 = toSvg(e), x0 = q0.x, y0 = st.d - q0.y;
@@ -349,12 +374,15 @@ route('/pieces/:id/seating', async ({ id }) => {
         svg.addEventListener('pointermove', move); svg.addEventListener('pointerup', up); svg.addEventListener('pointercancel', up);
         return;
       }
-      const i = pick(x0, y0);
+      const [i, role] = pick(x0, y0);
       if (i < 0) return;  // 按到空白處：讓手機可以捲動
+      // 打擊的樂器第一次被單獨移動前，先把人的位置記下來，人才不會跟著樂器跑
+      if (role === 'inst' && ldNow[i] < 0 && !seats[i].noPerson && typeof seats[i].px !== 'number') seats[i] = { ...seats[i], px: seats[i].x, py: seats[i].y };
       // 防呆：要「長按」一下才能拖（約 0.35 秒，圓圈變色、手機會震一下）；直接滑過去只會捲動畫面，點一下是選取
       if (e.pointerType === 'mouse') e.preventDefault();
-      const mates = $$(`#seat-box [data-i="${i}"]`);
-      const ox = seats[i].x - x0, oy = seats[i].y - y0;  // 手指跟圓心的差距，拖的時候保持
+      const mates = $$(`#seat-box ${role === 'p' ? '.seat' : role === 'inst' ? '.seat-u' : ''}[data-i="${i}"]`);
+      const P0 = role === 'p' ? personAt(seats[i]) : seats[i];
+      const ox = P0.x - x0, oy = P0.y - y0;  // 手指跟圓心的差距，拖的時候保持
       const sx0 = e.clientX, sy0 = e.clientY;
       let armed = false, gone = false;
       mates.forEach((m) => m.classList.add('hold'));
@@ -373,11 +401,11 @@ route('/pieces/:id/seating', async ({ id }) => {
         }
         const q = toSvg(ev);
         // 只有樂器、沒有人的位置（打擊同一人的第二樣、不坐人的樂器）：樂器畫在點的前面，點本身可以超出台面一點，樂器才能貼到後幕
-        const m = (seats[i].noPerson || ldNow[i] >= 0) ? -1.6 : 0.3;
+        const m = role === 'p' ? 0.3 : (seats[i].noPerson || ldNow[i] >= 0 || role === 'inst') ? -1.6 : 0.3;
         const x = Math.max(-st.w / 2 + m, Math.min(st.w / 2 - m, Math.round((q.x + ox) * 20) / 20));
         const y = Math.max(Math.min(0.3, m), Math.min(st.d - m, Math.round((st.d - q.y + oy) * 20) / 20));
-        seats[i] = { ...seats[i], x, y };
-        for (const m of mates) { m.setAttribute('transform', `translate(${x} ${st.d - y})`); m.classList.toggle('out', seatIsOut(st, seats[i], seatFootprint(seats[i], pts.find((p) => p.id === seats[i].part)?.name), percLead(seats, pts)[i] >= 0 || !!seats[i].noPerson)); }
+        seats[i] = role === 'p' ? { ...seats[i], px: x, py: y } : { ...seats[i], x, y };
+        for (const m of mates) { m.setAttribute('transform', `translate(${x} ${st.d - y})`); m.classList.toggle('out', role === 'p' ? !onStage(st, x, y) : seatIsOut(st, seats[i], seatFootprint(seats[i], pts.find((p) => p.id === seats[i].part)?.name), percLead(seats, pts)[i] >= 0 || !!seats[i].noPerson)); }
         mark();
       };
       const off = () => { gone = true; clearTimeout(timer); dragging = false; svg.removeEventListener('pointermove', move); svg.removeEventListener('pointerup', up); svg.removeEventListener('pointercancel', cancel); mates.forEach((m) => m.classList.remove('hold', 'on')); };
@@ -628,7 +656,7 @@ route('/pieces/:id/seating', async ({ id }) => {
       <label class="st-custom">寬（公尺）<input id="st-w" type="number" min="4" max="30" step="0.5" value="${st.w}"></label>
       <label class="st-custom">深（公尺）<input id="st-d" type="number" min="3" max="20" step="0.5" value="${st.d}"></label>
       <label>排法<select id="st-style">${styleOpts}</select></label>
-      <span class="small muted"><b>長按</b>圓點約半秒（圓圈變色）再拖，才會移動；圓點前的短線是譜架（每個位置連譜架約 1.1 × 1.3 公尺）；點一下選取，再按「左轉／右轉」或拖他的譜架那條線轉方向，兩個人共用一個譜架按「和旁邊共用譜架」；虛線圈是還沒加入網站或手動加的人。換舞台或排法會重新排位。</span></div>
+      <span class="small muted"><b>長按</b>圓點約半秒（圓圈變色）再拖，才會移動；圓點前的短線是譜架（每個位置連譜架約 1.1 × 1.3 公尺）；點一下選取，再按「左轉／右轉」或拖他的譜架那條線轉方向，兩個人共用一個譜架按「和旁邊共用譜架」；打擊的樂器和譜架固定，人可以另外拖，點樂器會連到這首是誰打；虛線圈是還沒加入網站或手動加的人。換舞台或排法會重新排位。</span></div>
     <div id="seat-sel" class="seat-sel no-print" hidden><b id="sel-name"></b>
       <button class="btn sm" id="sel-l" title="逆時針轉 15 度">⟲ 左轉</button><button class="btn sm" id="sel-r" title="順時針轉 15 度">右轉 ⟳</button>
       <button class="btn sm ghost" id="sel-reset">朝指揮</button><button class="btn sm ghost" id="sel-here" title="打擊同一個人負責好幾樣樂器時，人畫在哪一樣旁邊">人坐這裡</button><button class="btn sm ghost" id="sel-table">放到打擊桌</button><button class="btn sm ghost" id="sel-pair">和旁邊共用譜架</button><button class="btn sm ghost" id="sel-nostand" title="不需要譜架的人（例：打擊背譜、看別人的譜）">刪除譜架</button><button class="btn sm ghost" id="sel-edit">修改／刪除</button><button class="btn sm ghost danger-t" id="sel-drop" title="把這個人從這首的編制拿掉（排人也會一起改）">從這首編制移除</button><button class="btn sm ghost" id="sel-x">完成</button></div>` : ''}

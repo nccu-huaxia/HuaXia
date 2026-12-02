@@ -761,3 +761,5 @@ input[type="date"]::-webkit-date-and-time-value, input[type="time"]::-webkit-dat
 .btn.danger-t { color: var(--bad); }
 .seat-svg .stand.shared line { stroke-width: 0.09; }
 .seat-svg .solo-mk { fill: color-mix(in srgb, var(--c) 16%, var(--surface)); stroke: var(--c); stroke-width: 0.035; }
+.seat-svg .it-p { font-size: 0.12px; text-anchor: middle; fill: var(--muted); paint-order: stroke; stroke: var(--surface); stroke-width: 0.035px; }
+.seat-svg .plink { stroke: var(--s-perc); stroke-width: 0.035; stroke-dasharray: 0.1 0.07; pointer-events: none; }
