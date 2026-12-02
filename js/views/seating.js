@@ -62,7 +62,7 @@ export const standCount = (seats, parts) => {
   // 每個人一個譜架（古箏、打擊的人也算）；打擊同一個人的第二樣以後不算；兩人共用的算一個
   const lead = percLead(seats, parts);
   let n = 0;
-  seats.forEach((s, i) => { if (lead[i] >= 0) return; const j = pairOf(seats, i); if (j < 0 || i < j) n++; });
+  seats.forEach((s, i) => { if (lead[i] >= 0 || s.noPerson) return; const j = pairOf(seats, i); if (j < 0 || i < j) n++; });
   return n;
 };
 // 超出舞台：有人坐的位置看人；只畫樂器的位置（打擊同一人的第二樣以後）看樂器中心
@@ -92,18 +92,19 @@ export function seatSvg({ stage, seats, parts, ringers, interactive = false, com
     // 譜架：座位前方（朝指揮）STAND_AHEAD 公尺的一條短線
     const pj = pairOf(seats, i);
     const ang = standAngle({ ...s, x: at.x, y: at.y }, c), fp = seatFootprint(s, pt?.name);
-    const out = seatIsOut(stage, at, fp, L >= 0);
+    const solo = !!s.noPerson;  // 只放樂器、不坐人
+    const out = seatIsOut(stage, at, fp, L >= 0 || solo);
     // 打擊的樂器名稱寫在樂器上（不寫在人頭上）
     const r = (ang * Math.PI) / 180, ic = fp ? instCenter(fp) : 0;
-    const instLbl = perc && fp && !compact ? `<text class="it" x="${(Math.cos(r) * ic).toFixed(2)}" y="${(Math.sin(r) * ic + 0.05).toFixed(2)}">${esc(inst.slice(0, 6))}</text>` : '';
-    const body = L >= 0 ? '' : `<circle r="0.36" /><text class="nm" y="0.06">${esc(compact ? shortName(name) : name.slice(0, 4))}</text>
+    const instLbl = (perc || solo) && fp && !compact ? `<text class="it" x="${(Math.cos(r) * ic).toFixed(2)}" y="${(Math.sin(r) * ic + 0.05).toFixed(2)}">${esc(inst.slice(0, 6))}</text>` : '';
+    const body = solo ? (fp ? '' : `<rect class="solo-mk" x="-0.3" y="-0.2" width="0.6" height="0.4" rx="0.06" /><text class="it" y="0.05">${esc(inst.slice(0, 5))}</text>`) : L >= 0 ? '' : `<circle r="0.36" /><text class="nm" y="0.06">${esc(compact ? shortName(name) : name.slice(0, 4))}</text>
       ${compact || (perc && fp) ? '' : `<text class="pt" y="-0.46">${esc(inst.slice(0, 5))}</text>`}`;
     const cls = `${interactive ? 'drag' : ''} ${isExtra(s) || isGuest(s) ? 'extra' : ''} ${sel === i ? 'sel' : ''} ${out ? 'out' : ''} ${L >= 0 ? 'follow' : ''} ${vis && vis(i) === 'dim' ? 'dim' : ''}`;
     const attrs = `data-i="${i}" transform="translate(${at.x} ${Y(at.y)})" style="--c: var(${SEC_VAR[sec] || '--muted'})"`;
     const title = `<title>${esc(name)}・${esc(inst)}${isGuest(s) ? '（還沒加入網站）' : ''}${out ? '・超出舞台' : ''}</title>`;
     // 分兩層：譜架、樂器在下層；人的圓圈在上層，所以點人一定點得到，不會點到旁邊的譜架或樂器
     return {
-      u: `<g class="seat-u ${cls}" ${attrs}>${title}${standSvg(ang, interactive && sel === i, fp, pj >= 0)}${pj > i ? sharedStand(s, seats[pj]) : ''}${instLbl}</g>`,
+      u: `<g class="seat-u ${cls}" ${attrs}>${title}${standSvg(ang, interactive && sel === i, fp, pj >= 0 || solo)}${pj > i ? sharedStand(s, seats[pj]) : ''}${instLbl}</g>`,
       o: body ? `<g class="seat ${cls}" ${attrs}>${title}${body}</g>` : '',
     };
   };
@@ -238,7 +239,8 @@ route('/pieces/:id/seating', async ({ id }) => {
       title: cur ? '修改樂器' : '新增樂器', submit: cur ? '儲存' : '加進座位表', danger: cur ? '刪除這個位置' : null,
       fields: [
         { name: 'inst', label: '樂器', value: cur?.inst || '', required: true, placeholder: '例：揚琴、定音鼓、鍵盤' },
-        { name: 'name', label: '名字（選填）', value: cur?.name || '', placeholder: '例：王小明、外聘老師' },
+        { name: 'empty', label: '不坐人', type: 'toggle', text: '只放樂器，不坐人（例：擺在台上的鋼琴、備用的鼓）', value: !!cur?.noPerson },
+        { name: 'name', label: '名字（選填，不坐人就不用填）', value: cur?.name || '', placeholder: '例：王小明、外聘老師' },
         { name: 'shape', label: '形狀', type: 'select', value: cur?.shape || '',
           options: [['', '依樂器名稱自動判斷'], ['none', '一般（只有人＋譜架）'], ...Object.entries(INST_SHAPES).map(([k, v]) => [k, v[0]])],
           hint: '樂器名稱打「定音鼓」「古箏」這類，會自動畫出形狀；認不出來的再從這裡選' },
@@ -246,13 +248,13 @@ route('/pieces/:id/seating', async ({ id }) => {
     });
     if (!v) return;
     if (v.__danger) { seats.splice(i, 1); sel = -1; }
-    else if (cur) { seats[i] = { ...cur, inst: v.inst, name: v.name, shape: v.shape || undefined }; if (!v.shape) delete seats[i].shape; }
+    else if (cur) { seats[i] = { ...cur, inst: v.inst, name: v.empty ? '' : v.name, shape: v.shape || undefined, noPerson: !!v.empty || undefined }; if (!v.shape) delete seats[i].shape; if (!v.empty) delete seats[i].noPerson; }
     else {
       // 放在後排中央附近的空位
       const spots = [];
       for (let y = Math.min(st.d - 0.6, 3); y <= st.d - 0.6; y += 0.6) for (let x = 0; x <= st.w / 2 - 0.5; x += 0.6) spots.push([x, y], [-x, y]);
       const free = spots.find(([x, y]) => !seats.some((q) => Math.hypot(q.x - x, q.y - y) < 1.0)) || [0, st.d / 2];
-      seats.push({ k: 'x:' + Math.random().toString(36).slice(2, 10), part: null, inst: v.inst, name: v.name, ...(v.shape ? { shape: v.shape } : {}), x: free[0], y: free[1] });
+      seats.push({ k: 'x:' + Math.random().toString(36).slice(2, 10), part: null, inst: v.inst, name: v.empty ? '' : v.name, ...(v.shape ? { shape: v.shape } : {}), ...(v.empty ? { noPerson: true } : {}), x: free[0], y: free[1] });
     }
     dirty = true; draw();
   };
@@ -276,10 +278,10 @@ route('/pieces/:id/seating', async ({ id }) => {
         $('#sel-edit').hidden = !isExtra(s);
         $('#sel-drop').hidden = !(p.officer && !isExtra(s));
         $('#sel-here').hidden = percLead(seats, pts)[sel] < 0;
-        const sp = $('#sel-pair'); sp.hidden = !!seatFootprint(s, pts.find((x) => x.id === s.part)?.name); sp.textContent = pairOf(seats, sel) >= 0 ? '各自一個譜架' : '和旁邊共用譜架';
+        const sp = $('#sel-pair'); sp.hidden = !!s.noPerson || !!seatFootprint(s, pts.find((x) => x.id === s.part)?.name); sp.textContent = pairOf(seats, sel) >= 0 ? '各自一個譜架' : '和旁邊共用譜架';
       }
     }
-    const ld = percLead(seats, pts), outList = seats.map((q, j) => seatIsOut(st, q, seatFootprint(q, pts.find((p) => p.id === q.part)?.name), ld[j] >= 0) ? j : -1).filter((j) => j >= 0), outN = outList.length;
+    const ld = percLead(seats, pts), outList = seats.map((q, j) => seatIsOut(st, q, seatFootprint(q, pts.find((p) => p.id === q.part)?.name), ld[j] >= 0 || !!q.noPerson) ? j : -1).filter((j) => j >= 0), outN = outList.length;
     const outName = (j) => { const q = seats[j], ip = pts.find((p) => p.id === q.part)?.name || q.inst || ''; return `${seatLabel(q.k, rs, q) || ''}${ip ? '（' + ip + '）' : ''}`; };
     $('#seat-perc').hidden = !percSynced;
     const sn = $('#stand-n'); if (sn) sn.textContent = standCount(seats, pts);
@@ -350,7 +352,7 @@ route('/pieces/:id/seating', async ({ id }) => {
         const x = Math.max(-st.w / 2 + 0.3, Math.min(st.w / 2 - 0.3, Math.round((q.x + ox) * 20) / 20));
         const y = Math.max(0.3, Math.min(st.d - 0.3, Math.round((st.d - q.y + oy) * 20) / 20));
         seats[i] = { ...seats[i], x, y };
-        for (const m of mates) { m.setAttribute('transform', `translate(${x} ${st.d - y})`); m.classList.toggle('out', seatIsOut(st, seats[i], seatFootprint(seats[i], pts.find((p) => p.id === seats[i].part)?.name), percLead(seats, pts)[i] >= 0)); }
+        for (const m of mates) { m.setAttribute('transform', `translate(${x} ${st.d - y})`); m.classList.toggle('out', seatIsOut(st, seats[i], seatFootprint(seats[i], pts.find((p) => p.id === seats[i].part)?.name), percLead(seats, pts)[i] >= 0 || !!seats[i].noPerson)); }
         mark();
       };
       const off = () => { gone = true; clearTimeout(timer); dragging = false; svg.removeEventListener('pointermove', move); svg.removeEventListener('pointerup', up); svg.removeEventListener('pointercancel', cancel); mates.forEach((m) => m.classList.remove('hold', 'on')); };
@@ -412,7 +414,7 @@ route('/pieces/:id/seating', async ({ id }) => {
       const fpOf = (q) => seatFootprint(q, pts.find((x) => x.id === q.part)?.name);
       let best = -1, bd = 1.6;
       seats.forEach((q, j) => {
-        if (j === sel || fpOf(q) || pairOf(seats, j) >= 0 || vis(j) !== 'on') return;
+        if (j === sel || q.noPerson || fpOf(q) || pairOf(seats, j) >= 0 || vis(j) !== 'on') return;
         const d = Math.hypot(q.x - s.x, q.y - s.y) - (q.part === s.part ? 0.3 : 0);
         if (d < bd) { bd = d; best = j; }
       });
