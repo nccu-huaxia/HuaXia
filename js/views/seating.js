@@ -110,9 +110,11 @@ export function seatSvg({ stage, seats, parts, ringers, interactive = false, com
   };
   // 共用的譜架：兩人中間、朝兩人平均的方向往前，畫寬一點
   const sharedStand = (a, b) => {
+    // 各自原本譜架的位置（有樂器的人譜架在樂器前面），取中間
     const ra = (standAngle(a, c) * Math.PI) / 180, rb = (standAngle(b, c) * Math.PI) / 180;
-    const ux = Math.cos(ra) + Math.cos(rb), uy = Math.sin(ra) + Math.sin(rb), L = Math.hypot(ux, uy) || 1;
-    const mx = (b.x - a.x) / 2 + (ux / L) * STAND_AHEAD, my = -(b.y - a.y) / 2 + (uy / L) * STAND_AHEAD, ang = (Math.atan2(uy, ux) * 180) / Math.PI;
+    const da = standDist(seatFootprint(a, partOf.get(a.part)?.name)), db = standDist(seatFootprint(b, partOf.get(b.part)?.name));
+    const ux = Math.cos(ra) + Math.cos(rb), uy = Math.sin(ra) + Math.sin(rb), ang = (Math.atan2(uy, ux) * 180) / Math.PI;
+    const mx = (Math.cos(ra) * da + (b.x - a.x) + Math.cos(rb) * db) / 2, my = (Math.sin(ra) * da - (b.y - a.y) + Math.sin(rb) * db) / 2;
     return `<g class="stand shared" transform="translate(${mx.toFixed(2)} ${my.toFixed(2)}) rotate(${ang.toFixed(1)})"><line x1="0" y1="-0.32" x2="0" y2="0.32" /></g>`;
   };
   // 跟著別人的樂器先畫，人的圓圈畫在最上面
@@ -278,7 +280,7 @@ route('/pieces/:id/seating', async ({ id }) => {
         $('#sel-edit').hidden = !isExtra(s);
         $('#sel-drop').hidden = !(p.officer && !isExtra(s));
         $('#sel-here').hidden = percLead(seats, pts)[sel] < 0;
-        const sp = $('#sel-pair'); sp.hidden = !!s.noPerson || !!seatFootprint(s, pts.find((x) => x.id === s.part)?.name); sp.textContent = pairOf(seats, sel) >= 0 ? '各自一個譜架' : '和旁邊共用譜架';
+        const sp = $('#sel-pair'); sp.hidden = !!s.noPerson; sp.textContent = pairOf(seats, sel) >= 0 ? '各自一個譜架' : '和旁邊共用譜架';
       }
     }
     const ld = percLead(seats, pts), outList = seats.map((q, j) => seatIsOut(st, q, seatFootprint(q, pts.find((p) => p.id === q.part)?.name), ld[j] >= 0 || !!q.noPerson) ? j : -1).filter((j) => j >= 0), outN = outList.length;
@@ -412,13 +414,13 @@ route('/pieces/:id/seating', async ({ id }) => {
       const s = seats[sel], j0 = pairOf(seats, sel);
       if (j0 >= 0) { delete seats[sel].pair; delete seats[j0].pair; dirty = true; draw(); return toast('改回各自一個譜架'); }
       const fpOf = (q) => seatFootprint(q, pts.find((x) => x.id === q.part)?.name);
-      let best = -1, bd = 1.6;
+      let best = -1, bd = fpOf(s) ? 2.6 : 1.6;  // 有樂器（打擊、古箏）的人隔比較遠，範圍放大
       seats.forEach((q, j) => {
-        if (j === sel || q.noPerson || fpOf(q) || pairOf(seats, j) >= 0 || vis(j) !== 'on') return;
+        if (j === sel || q.noPerson || pairOf(seats, j) >= 0 || vis(j) !== 'on') return;
         const d = Math.hypot(q.x - s.x, q.y - s.y) - (q.part === s.part ? 0.3 : 0);
         if (d < bd) { bd = d; best = j; }
       });
-      if (best < 0) return toast('旁邊沒有可以一起用的人（要在 1.6 公尺內、還沒跟別人共用）', 'bad');
+      if (best < 0) return toast('旁邊沒有可以一起用的人（要在附近、還沒跟別人共用）', 'bad');
       seats[sel] = { ...s, pair: seatId(seats[best]) }; seats[best] = { ...seats[best], pair: seatId(s) };
       dirty = true; draw();
       toast(`${seatLabel(s.k, rs, s) || ''} 和 ${seatLabel(seats[best].k, rs, seats[best]) || ''} 共用一個譜架`, 'ok');
