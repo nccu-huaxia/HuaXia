@@ -68,7 +68,9 @@ export const standCount = (seats, parts) => {
   // 每個人一個譜架（古箏、打擊的人也算）；打擊同一個人的第二樣以後不算；兩人共用的算一個
   const lead = percLead(seats, parts);
   let n = 0;
-  seats.forEach((s, i) => { if (lead[i] >= 0 || s.noPerson || s.noStand) return; const j = pairOf(seats, i); if (j < 0 || i < j) n++; });
+  seats.forEach((s, i) => {
+    if (s.noPerson && seats.some((q, j) => tableOf(seats, j) === i && lead[j] < 0 && !q.noPerson && !q.noStand)) { n++; return; }  // 打擊桌的譜架
+    if (lead[i] >= 0 || s.noPerson || s.noStand || tableOf(seats, i) >= 0) return; const j = pairOf(seats, i); if (j < 0 || i < j) n++; });
   return n;
 };
 // 超出舞台：有人坐的位置看人；只畫樂器的位置（打擊同一人的第二樣以後）看樂器中心
@@ -106,6 +108,8 @@ export function seatSvg({ stage, seats, parts, ringers, interactive = false, com
     // 打擊桌：桌上所有樂器的名稱一行一行寫在桌上
     const onIt = seats.map((q, j) => (tableOf(seats, j) === i ? j : -1)).filter((j) => j >= 0);
     const names = [...(onIt.length && !s.noPerson ? [inst] : onIt.length ? [] : [inst]), ...onIt.map((j) => { const q = seats[j]; return isExtra(q) ? q.inst || '' : partOf.get(q.part)?.name || ''; })];
+    // 打擊桌上有人在打（不是只放著）：譜架畫在桌子前面，跟著桌子；打的人自己不再畫譜架
+    const hostStand = onIt.some((j) => lead[j] < 0 && !seats[j].noPerson && !seats[j].noStand);
     const instLbl = ((perc || solo) && fp && !compact) || onIt.length ? names.map((nm, k) => `<text class="it" x="${(Math.cos(r) * ic).toFixed(2)}" y="${(Math.sin(r) * ic + 0.05 + (k - (names.length - 1) / 2) * 0.17).toFixed(2)}">${esc(String(nm).slice(0, 6))}</text>`).join('') : '';
     const body = solo && onT ? '' : solo ? (fp ? '' : `<rect class="solo-mk" x="-0.3" y="-0.2" width="0.6" height="0.4" rx="0.06" /><text class="it" y="0.05">${esc(inst.slice(0, 5))}</text>`) : L >= 0 ? '' : `<circle r="0.36" /><text class="nm" y="0.06">${esc(compact ? shortName(name) : name.slice(0, 4))}</text>
       ${compact || (perc && fp) || onT ? '' : `<text class="pt" y="-0.46">${esc(inst.slice(0, 5))}</text>`}`;
@@ -114,7 +118,7 @@ export function seatSvg({ stage, seats, parts, ringers, interactive = false, com
     const title = `<title>${esc(name)}・${esc(inst)}${isGuest(s) ? '（還沒加入網站）' : ''}${out ? '・超出舞台' : ''}</title>`;
     // 分兩層：譜架、樂器在下層；人的圓圈在上層，所以點人一定點得到，不會點到旁邊的譜架或樂器
     return {
-      u: `<g class="seat-u ${cls}" ${attrs}>${title}${standSvg(ang, interactive && sel === i, fp, pj >= 0 || solo || !!s.noStand || (onT && L >= 0))}${pj > i ? sharedStand(s, seats[pj]) : ''}${instLbl}</g>`,
+      u: `<g class="seat-u ${cls}" ${attrs}>${title}${standSvg(ang, interactive && sel === i, fp, pj >= 0 || (solo && !hostStand) || !!s.noStand || onT)}${pj > i ? sharedStand(s, seats[pj]) : ''}${instLbl}</g>`,
       o: body ? `<g class="seat ${cls}" ${attrs}>${title}${body}</g>` : '',
     };
   };
