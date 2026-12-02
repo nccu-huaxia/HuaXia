@@ -987,3 +987,19 @@ test('曲目資料夾：幹部可以建、放曲目（一首可以在好幾個�
   assert.equal((await as(A, `select 1 from piece_folder_items`)).rows.length, 1);   // 刪資料夾不會刪曲目
   assert.equal((await as(A, `select 1 from pieces where id = '${P1}'`)).rows.length, 1);
 });
+
+test('幹部可以審核待核准的人（只能給社員、教學班、槍手、校友、指導老師），社員不行', async () => {
+  const O = '00000000-0000-0000-0000-0000000000d1', N1 = '00000000-0000-0000-0000-0000000000d2', N2 = '00000000-0000-0000-0000-0000000000d3';
+  await db.exec(`insert into auth.users values ('${O}','o@x','{}'),('${N1}','n1@x','{}'),('${N2}','n2@x','{}')`);
+  await as(A, `update profiles set status='active' where id='${O}'; insert into user_roles values ('${O}','officer')`);
+  assert.equal((await as(N1, `select status from profiles where id='${N1}'`)).rows[0].status, 'pending');
+  assert.ok((await as(B, `select approve_member('${N1}', array['member'])`)).error);                 // 社員不能審核
+  assert.ok((await as(O, `select approve_member('${N1}', array['officer'])`)).error);                // 幹部不能直接給幹部
+  assert.equal((await as(O, `select approve_member('${N1}', array['member','newbie'])`)).error, undefined);
+  assert.equal((await as(A, `select status from profiles where id='${N1}'`)).rows[0].status, 'active');
+  assert.equal((await as(A, `select count(*)::int n from user_roles where user_id='${N1}'`)).rows[0].n, 2);
+  assert.ok((await as(O, `select approve_member('${N1}', array['member'])`)).error);                 // 已經核准過
+  assert.ok((await as(O, `update profiles set status='inactive' where id='${N1}'`)).error);          // 幹部還是不能直接停用人
+  assert.equal((await as(O, `select reject_member('${N2}')`)).error, undefined);
+  assert.equal((await as(A, `select status from profiles where id='${N2}'`)).rows[0].status, 'inactive');
+});

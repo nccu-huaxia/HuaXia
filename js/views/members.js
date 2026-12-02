@@ -38,10 +38,9 @@ async function editMember(u, priv) {
   await loadShared(); render();
 }
 
+// 審核：幹部和管理員都可以（資料庫的 approve_member 會檢查只能給社員、教學班、槍手、校友、指導老師）
 async function approve(u, roles) {
-  const ok = await run(() => sb.from('profiles').update({ status: 'active' }).eq('id', u.id));
-  if (!ok) return;
-  await run(() => sb.from('user_roles').insert(roles.map((r) => ({ user_id: u.id, role: r }))), '已核准');
+  await run(() => sb.rpc('approve_member', { uid: u.id, roles }), '已核准');
   await loadShared(); render();
 }
 
@@ -97,7 +96,7 @@ route('/members', async () => {
     $$('[data-info]').forEach((b) => (b.onclick = () => { const u = people.find((x) => x.id === b.dataset.info); editMember(u, privOf(u.id)); }));
     $$('[data-reject]').forEach((b) => (b.onclick = async () => {
       if (!b.dataset.armed) { b.dataset.armed = 1; b.textContent = '確定拒絕？'; return; }
-      await run(() => sb.from('profiles').update({ status: 'inactive' }).eq('id', b.dataset.reject), '已拒絕'); await loadShared(); render();
+      await run(() => sb.rpc('reject_member', { uid: b.dataset.reject }), '已拒絕'); await loadShared(); render();
     }));
     $('#mb')?.addEventListener('click', () => { sessionStorage.setItem('mb', batch ? '0' : '1'); render(); });
     const count = () => { const n = $('#sel-n'); if (n) n.textContent = sel.size; };
@@ -110,7 +109,7 @@ route('/members', async () => {
   return pageHead('成員', `${list.length} 人${p.officer ? '・點一列可以看手機、自我介紹，並編輯組別、樂器' + (p.admin ? '與身分組' : '') : ''}`,
     p.admin ? `<button class="btn ${batch ? 'pri' : 'line'} sm" id="mb">${batch ? '結束批次' : '批次設定身分'}</button><button class="btn ghost sm" id="mi">${showInactive ? '隱藏停用帳號' : '顯示停用帳號'}</button>` : '') +
     (batch ? `<div class="batch-bar"><span>已選 <b id="sel-n" class="mono">${sel.size}</b> 人</span><button class="btn sm ghost" id="sel-all">全選／取消</button><button class="btn sm pri" id="sel-apply">設定身分組</button></div>` : '') +
-    (p.admin && pending.length ? `<section class="card pending"><h2>等待核准 <span class="dot-n">${pending.length}</span></h2>
+    (p.officer && pending.length ? `<section class="card pending"><h2>等待核准 <span class="dot-n">${pending.length}</span></h2>
       ${pending.map((u) => `<div class="pend-row"><div class="who">${box(u.id)}${avatar(u.id, 32)}<div><b>${esc(nameOf(u.id))}</b><span class="small muted">${esc([u.grade, privOf(u.id)?.email].filter(Boolean).join('・'))}</span></div></div>
         <div class="actions"><button class="btn sm ghost" data-info="${u.id}">看資料</button><button class="btn sm pri" data-approve="${u.id}" data-roles="member">核准為社員</button><button class="btn sm" data-approve="${u.id}" data-roles="member,newbie">教學班</button><button class="btn sm" data-approve="${u.id}" data-roles="ringer">槍手</button><button class="btn sm" data-approve="${u.id}" data-roles="alumni">校友</button><button class="btn sm" data-approve="${u.id}" data-roles="teacher">指導老師</button><button class="btn sm ghost danger" data-reject="${u.id}">拒絕</button></div></div>`).join('')}
     </section>` : '') +

@@ -977,6 +977,8 @@ begin
     raise exception '這位是永久管理員，不能停用帳號';
   end if;
   if auth.uid() is null or public.is_admin() then return new; end if;
+  -- 幹部審核（approve_member / reject_member）裡改狀態：函式自己檢查過權限
+  if current_setting('huaxia.reviewing', true) = '1' and new.status is distinct from old.status and old.status = 'pending' then return new; end if;
   if new.status is distinct from old.status or new.officer_title is distinct from old.officer_title then
     raise exception '只有管理員能變更帳號狀態或職位';
   end if;
@@ -985,6 +987,35 @@ begin
   end if;
   return new;
 end $$;
+-- 幹部也可以審核新加入的人：只能處理「待核准」的帳號，只能給社員、教學班、槍手、校友、指導老師（幹部、管理員還是只有管理員能給）
+create or replace function public.approve_member(uid uuid, roles text[]) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if not public.is_officer() then raise exception '只有幹部可以審核'; end if;
+  if not exists (select 1 from profiles where id = uid and status = 'pending') then raise exception '這個人不是待核准的狀態'; end if;
+  if roles is null or cardinality(roles) = 0 then raise exception '至少選一個身分'; end if;
+  if exists (select 1 from unnest(roles) r where r not in ('member','newbie','ringer','alumni','teacher')) then
+    raise exception '幹部只能核准為社員、教學班、槍手、校友或指導老師';
+  end if;
+  perform set_config('huaxia.reviewing', '1', true);
+  update profiles set status = 'active' where id = uid;
+  perform set_config('huaxia.reviewing', '', true);
+  insert into user_roles (user_id, role) select uid, r from unnest(roles) r on conflict do nothing;
+end $$;
+create or replace function public.reject_member(uid uuid) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if not public.is_officer() then raise exception '只有幹部可以審核'; end if;
+  perform set_config('huaxia.reviewing', '1', true);
+  update profiles set status = 'inactive' where id = uid and status = 'pending';
+  if not found then raise exception '這個人不是待核准的狀態'; end if;
+  perform set_config('huaxia.reviewing', '', true);
+end $$;
+revoke all on function public.approve_member(uuid, text[]) from public, anon;
+revoke all on function public.reject_member(uuid) from public, anon;
+grant execute on function public.approve_member(uuid, text[]) to authenticated;
+grant execute on function public.reject_member(uuid) to authenticated;
+
 drop trigger if exists guard_profile on public.profiles;
 create trigger guard_profile before update on public.profiles
   for each row execute function public.guard_profile();
