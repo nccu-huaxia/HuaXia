@@ -432,7 +432,8 @@ route('/pieces/:id/seating', async ({ id }) => {
       if (tableOf(seats, sel) >= 0) { delete seats[sel].onTable; dirty = true; draw(); return toast('已從打擊桌拿下來'); }
       const on = seats.map((q, j) => (tableOf(seats, j) === sel ? j : -1)).filter((j) => j >= 0);
       if (on.length) { on.forEach((j) => delete seats[j].onTable); dirty = true; draw(); return toast('打擊桌上的樂器都拿下來了'); }
-      const isTable = (q, j) => j !== sel && !q.onTable && seatFootprint(q, pts.find((x) => x.id === q.part)?.name)?.kind === 'table';
+      // 只認「打擊桌」（不坐人的桌子），不會把樂器疊到別的小樂器上
+      const isTable = (q, j) => j !== sel && !q.onTable && q.noPerson && (q.shape === 'table' || /桌/.test(q.inst || ''));
       let best = -1, bd = 3;
       seats.forEach((q, j) => { if (!isTable(q, j)) return; const d = Math.hypot(q.x - s.x, q.y - s.y); if (d < bd) { bd = d; best = j; } });
       if (best < 0) {
