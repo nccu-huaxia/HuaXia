@@ -62,7 +62,7 @@ export const standCount = (seats, parts) => {
   // 每個人一個譜架（古箏、打擊的人也算）；打擊同一個人的第二樣以後不算；兩人共用的算一個
   const lead = percLead(seats, parts);
   let n = 0;
-  seats.forEach((s, i) => { if (lead[i] >= 0 || s.noPerson) return; const j = pairOf(seats, i); if (j < 0 || i < j) n++; });
+  seats.forEach((s, i) => { if (lead[i] >= 0 || s.noPerson || s.noStand) return; const j = pairOf(seats, i); if (j < 0 || i < j) n++; });
   return n;
 };
 // 超出舞台：有人坐的位置看人；只畫樂器的位置（打擊同一人的第二樣以後）看樂器中心
@@ -104,7 +104,7 @@ export function seatSvg({ stage, seats, parts, ringers, interactive = false, com
     const title = `<title>${esc(name)}・${esc(inst)}${isGuest(s) ? '（還沒加入網站）' : ''}${out ? '・超出舞台' : ''}</title>`;
     // 分兩層：譜架、樂器在下層；人的圓圈在上層，所以點人一定點得到，不會點到旁邊的譜架或樂器
     return {
-      u: `<g class="seat-u ${cls}" ${attrs}>${title}${standSvg(ang, interactive && sel === i, fp, pj >= 0 || solo)}${pj > i ? sharedStand(s, seats[pj]) : ''}${instLbl}</g>`,
+      u: `<g class="seat-u ${cls}" ${attrs}>${title}${standSvg(ang, interactive && sel === i, fp, pj >= 0 || solo || !!s.noStand)}${pj > i ? sharedStand(s, seats[pj]) : ''}${instLbl}</g>`,
       o: body ? `<g class="seat ${cls}" ${attrs}>${title}${body}</g>` : '',
     };
   };
@@ -280,7 +280,8 @@ route('/pieces/:id/seating', async ({ id }) => {
         $('#sel-edit').hidden = !isExtra(s);
         $('#sel-drop').hidden = !(p.officer && !isExtra(s));
         $('#sel-here').hidden = percLead(seats, pts)[sel] < 0;
-        const sp = $('#sel-pair'); sp.hidden = !!s.noPerson; sp.textContent = pairOf(seats, sel) >= 0 ? '各自一個譜架' : '和旁邊共用譜架';
+        const sp = $('#sel-pair'); sp.hidden = !!s.noPerson || !!s.noStand;
+        const ns = $('#sel-nostand'); ns.hidden = !!s.noPerson; ns.textContent = s.noStand ? '加回譜架' : '刪除譜架'; sp.textContent = pairOf(seats, sel) >= 0 ? '各自一個譜架' : '和旁邊共用譜架';
       }
     }
     const ld = percLead(seats, pts), outList = seats.map((q, j) => seatIsOut(st, q, seatFootprint(q, pts.find((p) => p.id === q.part)?.name), ld[j] >= 0 || !!q.noPerson) ? j : -1).filter((j) => j >= 0), outN = outList.length;
@@ -408,6 +409,13 @@ route('/pieces/:id/seating', async ({ id }) => {
     $('#sel-r')?.addEventListener('click', () => sel >= 0 && rotate(sel, 15));
     $('#sel-reset')?.addEventListener('click', () => sel >= 0 && rotate(sel, null));
     $('#sel-edit')?.addEventListener('click', () => sel >= 0 && editExtra(sel));
+    // 不需要譜架的人：刪掉他的譜架（有共用的先拆開）；再按一次加回來
+    $('#sel-nostand')?.addEventListener('click', () => {
+      if (sel < 0) return;
+      const j = pairOf(seats, sel); if (j >= 0) { delete seats[j].pair; delete seats[sel].pair; }
+      if (seats[sel].noStand) delete seats[sel].noStand; else seats[sel] = { ...seats[sel], noStand: true };
+      dirty = true; draw();
+    });
     // 共用譜架：跟最近（同聲部優先、1.6 公尺內）還沒共用的人一組；再按一次拆開
     $('#sel-pair')?.addEventListener('click', () => {
       if (sel < 0) return;
@@ -416,7 +424,7 @@ route('/pieces/:id/seating', async ({ id }) => {
       const fpOf = (q) => seatFootprint(q, pts.find((x) => x.id === q.part)?.name);
       let best = -1, bd = fpOf(s) ? 2.6 : 1.6;  // 有樂器（打擊、古箏）的人隔比較遠，範圍放大
       seats.forEach((q, j) => {
-        if (j === sel || q.noPerson || pairOf(seats, j) >= 0 || vis(j) !== 'on') return;
+        if (j === sel || q.noPerson || q.noStand || pairOf(seats, j) >= 0 || vis(j) !== 'on') return;
         const d = Math.hypot(q.x - s.x, q.y - s.y) - (q.part === s.part ? 0.3 : 0);
         if (d < bd) { bd = d; best = j; }
       });
@@ -582,7 +590,7 @@ route('/pieces/:id/seating', async ({ id }) => {
       <span class="small muted"><b>長按</b>圓點約半秒（圓圈變色）再拖，才會移動；圓點前的短線是譜架（每個位置連譜架約 1.1 × 1.3 公尺）；點一下選取，再按「左轉／右轉」或拖他的譜架那條線轉方向，兩個人共用一個譜架按「和旁邊共用譜架」；虛線圈是還沒加入網站或手動加的人。換舞台或排法會重新排位。</span></div>
     <div id="seat-sel" class="seat-sel no-print" hidden><b id="sel-name"></b>
       <button class="btn sm" id="sel-l" title="逆時針轉 15 度">⟲ 左轉</button><button class="btn sm" id="sel-r" title="順時針轉 15 度">右轉 ⟳</button>
-      <button class="btn sm ghost" id="sel-reset">朝指揮</button><button class="btn sm ghost" id="sel-here" title="打擊同一個人負責好幾樣樂器時，人畫在哪一樣旁邊">人坐這裡</button><button class="btn sm ghost" id="sel-pair">和旁邊共用譜架</button><button class="btn sm ghost" id="sel-edit">修改／刪除</button><button class="btn sm ghost danger-t" id="sel-drop" title="把這個人從這首的編制拿掉（排人也會一起改）">從這首編制移除</button><button class="btn sm ghost" id="sel-x">完成</button></div>` : ''}
+      <button class="btn sm ghost" id="sel-reset">朝指揮</button><button class="btn sm ghost" id="sel-here" title="打擊同一個人負責好幾樣樂器時，人畫在哪一樣旁邊">人坐這裡</button><button class="btn sm ghost" id="sel-pair">和旁邊共用譜架</button><button class="btn sm ghost" id="sel-nostand" title="不需要譜架的人（例：打擊背譜、看別人的譜）">刪除譜架</button><button class="btn sm ghost" id="sel-edit">修改／刪除</button><button class="btn sm ghost danger-t" id="sel-drop" title="把這個人從這首的編制拿掉（排人也會一起改）">從這首編制移除</button><button class="btn sm ghost" id="sel-x">完成</button></div>` : ''}
     <div class="seat-filt no-print" id="seat-filt"><span class="small muted">分聲部排：</span>
       <button class="chip-btn" data-sec="">全部</button>${SECTIONS.map((x) => `<button class="chip-btn" data-sec="${x}" style="--c: var(${SEC_VAR[x]})"><i></i>${x}</button>`).join('')}
       <span class="small muted" id="seat-done"></span>${canEdit ? '<button class="btn sm ghost" id="done-reset" title="清掉「已固定」的標記（位置不會變）">取消固定</button>' : ''}</div>
