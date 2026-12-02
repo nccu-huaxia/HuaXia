@@ -71,7 +71,7 @@ export const standCount = (seats, parts) => {
   const lead = percLead(seats, parts);
   let n = 0;
   seats.forEach((s, i) => {
-    if (s.noPerson && seats.some((q, j) => tableOf(seats, j) === i && lead[j] < 0 && !q.noPerson && !q.noStand)) { n++; return; }  // 打擊桌的譜架
+    if (s.noPerson && seats.some((q, j) => tableOf(seats, j) === i && !q.noPerson && !q.noStand)) { n++; return; }  // 打擊桌的譜架
     if (lead[i] >= 0 || s.noPerson || s.noStand || tableOf(seats, i) >= 0) return; const j = pairOf(seats, i); if (j < 0 || i < j) n++; });
   return n;
 };
@@ -111,7 +111,7 @@ export function seatSvg({ stage, seats, parts, ringers, interactive = false, com
     const onIt = seats.map((q, j) => (tableOf(seats, j) === i ? j : -1)).filter((j) => j >= 0);
     const names = [...(onIt.length && !s.noPerson ? [inst] : onIt.length ? [] : [inst]), ...onIt.map((j) => { const q = seats[j]; return isExtra(q) ? q.inst || '' : partOf.get(q.part)?.name || ''; })];
     // 打擊桌上有人在打（不是只放著）：譜架畫在桌子前面，跟著桌子；打的人自己不再畫譜架
-    const hostStand = onIt.some((j) => lead[j] < 0 && !seats[j].noPerson && !seats[j].noStand);
+    const hostStand = onIt.some((j) => !seats[j].noPerson && !seats[j].noStand);
     const instLbl = (((perc || solo) && fp && !compact) || onIt.length ? names.map((nm, k) => `<text class="it" x="${(Math.cos(r) * ic).toFixed(2)}" y="${(Math.sin(r) * ic + 0.05 + (k - (names.length - 1) / 2) * 0.17).toFixed(2)}">${esc(String(nm).slice(0, 6))}</text>`).join('') : '')
       // 打擊樂器下面小字寫這首是誰打
       + (perc && fp && !solo && !onIt.length && !compact && name ? `<text class="it-p" x="${(Math.cos(r) * ic).toFixed(2)}" y="${(Math.sin(r) * ic + 0.22).toFixed(2)}">${esc(name.slice(0, 4))}</text>` : '');
