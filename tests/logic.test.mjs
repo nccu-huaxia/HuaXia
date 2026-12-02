@@ -420,3 +420,12 @@ test('匯入時略過「(未填)」「待定」這類不是人名的格子', asy
   const { splitNames } = await import('../js/logic.js');
   assert.deepEqual(splitNames('(未填)、王小明、待定、（缺）、?').map((x) => x.name), ['王小明']);
 });
+
+test('大鑼、小鑼是手拿的小樂器，低鑼才是大樂器', async () => {
+  const { instFootprint } = await import('../js/logic.js');
+  assert.equal(instFootprint('大鑼').kind, 'smallgong');
+  assert.equal(instFootprint('小鑼').kind, 'smallgong');
+  assert.equal(instFootprint('低鑼').kind, 'gong');
+  assert.equal(instFootprint('Tam-tam').kind, 'gong');
+  assert.equal(instFootprint('云鑼（鋼片琴）').kind, 'glock');
+});

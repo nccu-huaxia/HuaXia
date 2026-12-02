@@ -220,7 +220,7 @@ export function kindsDefaults(kinds, section) {
 // 樂譜上常見的英文（縮寫）樂器名換成中文：Timp.＝定音鼓、B.D.＝大鼓、Cym.＝鈸、Glock.＝鋼片琴…（Bass Drum 要在 Bass 之前判斷）
 const EN_INST = [
   [/\btimp(ani|\.)?/gi, '定音鼓'], [/\bbass\s*drum\b|\bb\.\s*d\.?/gi, '大鼓'], [/\bsnare(\s*drum)?\b|\bs\.\s*d\.?/gi, '小軍鼓'],
-  [/\bsus(p(ended)?)?\.?\s*cym(bals?|\.)?/gi, '吊鈸'], [/\b(crash\s*)?cym(bals?|\.)?/gi, '鈸'], [/\btam-?tam\b|\bgong\b/gi, '鑼'],
+  [/\bsus(p(ended)?)?\.?\s*cym(bals?|\.)?/gi, '吊鈸'], [/\b(crash\s*)?cym(bals?|\.)?/gi, '鈸'], [/\btam-?tam\b|\bgong\b/gi, '低鑼'],
   [/\btamb(ourine|\.)?/gi, '鈴鼓'], [/\btri(angle|\.)?(?![a-z])/gi, '三角鐵'], [/\bglock(enspiel|\.)?/gi, '鋼片琴'],
   [/\bxylo(phone|\.)?/gi, '木琴'], [/\bw(ood)?\.?\s*b(lock|\.)/gi, '木魚'], [/\bperc(ussion|\.)?/gi, '打擊'],
 ];
@@ -392,7 +392,7 @@ export function percLead(seats, parts) {
 // 手動新增樂器時可以挑的形狀（kind → 名稱、大小）
 export const INST_SHAPES = {
   zheng: ['古箏', 1.65, 0.4], yangqin: ['揚琴', 1.2, 0.5], timpani: ['定音鼓（四顆）', 2.4, 1.3], paigu: ['排鼓', 1.2, 0.6],
-  drum: ['大鼓', 0.9, 0.9], snare: ['小鼓', 0.6, 0.6], gong: ['鑼', 1.0, 0.5], cymbal: ['鈸', 0.6, 0.45],
+  drum: ['大鼓', 0.9, 0.9], snare: ['小鼓', 0.6, 0.6], gong: ['低鑼（鑼架）', 1.0, 0.5], smallgong: ['大鑼／小鑼（手拿）', 0.6, 0.45], cymbal: ['鈸', 0.6, 0.45],
   yunluo: ['雲鑼', 0.7, 0.5], glock: ['鋼片琴', 0.9, 0.45], table: ['打擊桌（小樂器）', 1.2, 0.6], keys: ['鍵盤', 1.4, 0.45],
 };
 const shapeOf = (k) => { const v = INST_SHAPES[k]; return v ? { kind: k === 'snare' ? 'drum' : k, w: v[1], d: v[2] } : null; };
@@ -409,7 +409,9 @@ export function instFootprint(name) {
   // 雲鑼（一個架子掛十面小鑼）和鋼片琴（一排金屬片）形狀不同；名稱有鋼片琴（例：「云鑼（鋼片琴）」＝用鋼片琴代打）就畫鋼片琴
   if (/鋼片|鐘琴|鐵琴/.test(n)) return { kind: 'glock', w: 0.9, d: 0.45 };
   if (/[雲云]鑼/.test(n)) return { kind: 'yunluo', w: 0.7, d: 0.5 };
-  if (/鑼/.test(n)) return { kind: 'gong', w: 1.0, d: 0.5 };
+  // 低鑼（大面、掛在鑼架上）是大樂器；大鑼、小鑼、手鑼是手拿的小樂器，可以放打擊桌
+  if (/低鑼|鑼架/.test(n)) return { kind: 'gong', w: 1.0, d: 0.5 };
+  if (/鑼/.test(n)) return { kind: 'smallgong', w: 0.6, d: 0.45 };
   if (/吊[拔鈸钹]|鈸|鐃|镲|拔/.test(n)) return { kind: 'cymbal', w: 0.6, d: 0.45 };
   if (/鼓/.test(n)) return { kind: 'drum', w: 0.6, d: 0.6 };
   if (guessSection(n) === '打擊' || /木魚|三角鐵|梆子|響板|沙鈴|鈴|鐘琴|木琴|打擊/.test(n)) return { kind: 'table', w: 1.2, d: 0.6 };

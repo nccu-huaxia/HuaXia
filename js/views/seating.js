@@ -37,6 +37,7 @@ function instShape(f) {
     case 'paigu': return [-56, -28, 0, 28, 56].map((a, j) => `<circle class="ins" cx="${fx(Math.cos(a * Math.PI / 180) * 0.68)}" cy="${fx(Math.sin(a * Math.PI / 180) * 0.68)}" r="${[0.12, 0.13, 0.14, 0.15, 0.16][j]}" />`).join('');
     case 'drum': return `<circle class="ins" cx="${fx(X0 + f.d / 2)}" cy="0" r="${fx(f.d / 2)}" />`;
     case 'gong': return `<line class="ins-l frame" x1="${fx(X0 + 0.25)}" y1="-0.5" x2="${fx(X0 + 0.25)}" y2="0.5" /><ellipse class="ins" cx="${fx(X0 + 0.25)}" cy="0" rx="0.07" ry="0.38" />`;
+    case 'smallgong': return `<circle class="ins" cx="${fx(X0 + 0.22)}" cy="0" r="0.21" /><circle class="ins-l" cx="${fx(X0 + 0.22)}" cy="0" r="0.13" />`;
     case 'cymbal': return `<circle class="ins" cx="${fx(X0 + 0.22)}" cy="0" r="0.22" /><circle class="ins-l" cx="${fx(X0 + 0.22)}" cy="0" r="0.04" />`;
     case 'keys': return `<rect class="ins" x="${X0}" y="${-f.w / 2}" width="${f.d}" height="${f.w}" rx="0.04" />` + Array.from({ length: 13 }, (_, j) => `<line class="ins-l" x1="${X0}" y1="${(-f.w / 2 + (j + 1) * f.w / 14).toFixed(2)}" x2="${(X0 + 0.22).toFixed(2)}" y2="${(-f.w / 2 + (j + 1) * f.w / 14).toFixed(2)}" />`).join('');
     case 'yunluo': return yunluoSvg(0);
@@ -315,7 +316,7 @@ route('/pieces/:id/seating', async ({ id }) => {
         const sp = $('#sel-pair'); sp.hidden = !!s.noPerson || !!s.noStand;
         const st0 = $('#sel-table'), fk = seatFootprint(s, pts.find((x) => x.id === s.part)?.name)?.kind;
         const hosts = seats.some((q, j) => tableOf(seats, j) === sel);
-        st0.hidden = !(tableOf(seats, sel) >= 0 || hosts || fk === 'table' || fk === 'cymbal' || fk === 'drum');
+        st0.hidden = !(tableOf(seats, sel) >= 0 || hosts || fk === 'table' || fk === 'cymbal' || fk === 'drum' || fk === 'smallgong');
         st0.textContent = tableOf(seats, sel) >= 0 ? '從打擊桌拿下來' : hosts ? '清空打擊桌' : '放到打擊桌';
         const ns = $('#sel-nostand'); ns.hidden = !!s.noPerson; ns.textContent = s.noStand ? '加回譜架' : '刪除譜架'; sp.textContent = pairOf(seats, sel) >= 0 ? '各自一個譜架' : '和旁邊共用譜架';
       }
