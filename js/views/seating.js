@@ -368,8 +368,10 @@ route('/pieces/:id/seating', async ({ id }) => {
           return;
         }
         const q = toSvg(ev);
-        const x = Math.max(-st.w / 2 + 0.3, Math.min(st.w / 2 - 0.3, Math.round((q.x + ox) * 20) / 20));
-        const y = Math.max(0.3, Math.min(st.d - 0.3, Math.round((st.d - q.y + oy) * 20) / 20));
+        // 只有樂器、沒有人的位置（打擊同一人的第二樣、不坐人的樂器）：樂器畫在點的前面，點本身可以超出台面一點，樂器才能貼到後幕
+        const m = (seats[i].noPerson || ldNow[i] >= 0) ? -1.6 : 0.3;
+        const x = Math.max(-st.w / 2 + m, Math.min(st.w / 2 - m, Math.round((q.x + ox) * 20) / 20));
+        const y = Math.max(Math.min(0.3, m), Math.min(st.d - m, Math.round((st.d - q.y + oy) * 20) / 20));
         seats[i] = { ...seats[i], x, y };
         for (const m of mates) { m.setAttribute('transform', `translate(${x} ${st.d - y})`); m.classList.toggle('out', seatIsOut(st, seats[i], seatFootprint(seats[i], pts.find((p) => p.id === seats[i].part)?.name), percLead(seats, pts)[i] >= 0 || !!seats[i].noPerson)); }
         mark();
