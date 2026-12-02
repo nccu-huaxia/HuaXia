@@ -51,6 +51,12 @@ const standSvg = (ang, interactive, f = null, noStand = false) => {
   const sx = standDist(f);
   return `<g class="stand" transform="rotate(${ang.toFixed(1)})">${instShape(f)}${noStand ? '' : `<line x1="${sx.toFixed(2)}" y1="-0.22" x2="${sx.toFixed(2)}" y2="0.22" />`}${interactive ? `<rect class="rot" x="${(sx - 0.18).toFixed(2)}" y="-0.32" width="0.36" height="0.64" />` : ''}</g>`;
 };
+// 小樂器放在打擊桌上：seat.onTable＝那張桌子（座位表上的一個位置）的 seatId；樂器名稱改寫在桌上，自己不畫形狀
+export function tableOf(seats, i) {
+  const t = seats[i]?.onTable; if (!t) return -1;
+  const j = seats.findIndex((q) => seatId(q) === t);
+  return j >= 0 && j !== i && !seats[j].onTable ? j : -1;
+}
 // 兩個人共用一個譜架：seat.pair＝對方的「k|聲部」，兩邊互相記；畫在兩人中間前方
 export const seatId = (s) => `${s.k}|${s.part}`;
 export function pairOf(seats, i) {
@@ -91,20 +97,24 @@ export function seatSvg({ stage, seats, parts, ringers, interactive = false, com
     const inst = isExtra(s) ? (s.inst || '') : (pt?.name || '');
     // 譜架：座位前方（朝指揮）STAND_AHEAD 公尺的一條短線
     const pj = pairOf(seats, i);
-    const ang = standAngle({ ...s, x: at.x, y: at.y }, c), fp = seatFootprint(s, pt?.name);
+    const tj = tableOf(seats, i), onT = tj >= 0;
+    const ang = standAngle({ ...s, x: at.x, y: at.y }, c), fp = onT ? null : seatFootprint(s, pt?.name);
     const solo = !!s.noPerson;  // 只放樂器、不坐人
     const out = seatIsOut(stage, at, fp, L >= 0 || solo);
     // 打擊的樂器名稱寫在樂器上（不寫在人頭上）
     const r = (ang * Math.PI) / 180, ic = fp ? instCenter(fp) : 0;
-    const instLbl = (perc || solo) && fp && !compact ? `<text class="it" x="${(Math.cos(r) * ic).toFixed(2)}" y="${(Math.sin(r) * ic + 0.05).toFixed(2)}">${esc(inst.slice(0, 6))}</text>` : '';
-    const body = solo ? (fp ? '' : `<rect class="solo-mk" x="-0.3" y="-0.2" width="0.6" height="0.4" rx="0.06" /><text class="it" y="0.05">${esc(inst.slice(0, 5))}</text>`) : L >= 0 ? '' : `<circle r="0.36" /><text class="nm" y="0.06">${esc(compact ? shortName(name) : name.slice(0, 4))}</text>
-      ${compact || (perc && fp) ? '' : `<text class="pt" y="-0.46">${esc(inst.slice(0, 5))}</text>`}`;
+    // 打擊桌：桌上所有樂器的名稱一行一行寫在桌上
+    const onIt = seats.map((q, j) => (tableOf(seats, j) === i ? j : -1)).filter((j) => j >= 0);
+    const names = [...(onIt.length && !s.noPerson ? [inst] : onIt.length ? [] : [inst]), ...onIt.map((j) => { const q = seats[j]; return isExtra(q) ? q.inst || '' : partOf.get(q.part)?.name || ''; })];
+    const instLbl = ((perc || solo) && fp && !compact) || onIt.length ? names.map((nm, k) => `<text class="it" x="${(Math.cos(r) * ic).toFixed(2)}" y="${(Math.sin(r) * ic + 0.05 + (k - (names.length - 1) / 2) * 0.17).toFixed(2)}">${esc(String(nm).slice(0, 6))}</text>`).join('') : '';
+    const body = solo && onT ? '' : solo ? (fp ? '' : `<rect class="solo-mk" x="-0.3" y="-0.2" width="0.6" height="0.4" rx="0.06" /><text class="it" y="0.05">${esc(inst.slice(0, 5))}</text>`) : L >= 0 ? '' : `<circle r="0.36" /><text class="nm" y="0.06">${esc(compact ? shortName(name) : name.slice(0, 4))}</text>
+      ${compact || (perc && fp) || onT ? '' : `<text class="pt" y="-0.46">${esc(inst.slice(0, 5))}</text>`}`;
     const cls = `${interactive ? 'drag' : ''} ${isExtra(s) || isGuest(s) ? 'extra' : ''} ${sel === i ? 'sel' : ''} ${out ? 'out' : ''} ${L >= 0 ? 'follow' : ''} ${vis && vis(i) === 'dim' ? 'dim' : ''}`;
     const attrs = `data-i="${i}" transform="translate(${at.x} ${Y(at.y)})" style="--c: var(${SEC_VAR[sec] || '--muted'})"`;
     const title = `<title>${esc(name)}・${esc(inst)}${isGuest(s) ? '（還沒加入網站）' : ''}${out ? '・超出舞台' : ''}</title>`;
     // 分兩層：譜架、樂器在下層；人的圓圈在上層，所以點人一定點得到，不會點到旁邊的譜架或樂器
     return {
-      u: `<g class="seat-u ${cls}" ${attrs}>${title}${standSvg(ang, interactive && sel === i, fp, pj >= 0 || solo || !!s.noStand)}${pj > i ? sharedStand(s, seats[pj]) : ''}${instLbl}</g>`,
+      u: `<g class="seat-u ${cls}" ${attrs}>${title}${standSvg(ang, interactive && sel === i, fp, pj >= 0 || solo || !!s.noStand || (onT && L >= 0))}${pj > i ? sharedStand(s, seats[pj]) : ''}${instLbl}</g>`,
       o: body ? `<g class="seat ${cls}" ${attrs}>${title}${body}</g>` : '',
     };
   };
@@ -281,6 +291,10 @@ route('/pieces/:id/seating', async ({ id }) => {
         $('#sel-drop').hidden = !(p.officer && !isExtra(s));
         $('#sel-here').hidden = percLead(seats, pts)[sel] < 0;
         const sp = $('#sel-pair'); sp.hidden = !!s.noPerson || !!s.noStand;
+        const st0 = $('#sel-table'), fk = seatFootprint(s, pts.find((x) => x.id === s.part)?.name)?.kind;
+        const hosts = seats.some((q, j) => tableOf(seats, j) === sel);
+        st0.hidden = !(tableOf(seats, sel) >= 0 || hosts || fk === 'table' || fk === 'cymbal' || fk === 'drum');
+        st0.textContent = tableOf(seats, sel) >= 0 ? '從打擊桌拿下來' : hosts ? '清空打擊桌' : '放到打擊桌';
         const ns = $('#sel-nostand'); ns.hidden = !!s.noPerson; ns.textContent = s.noStand ? '加回譜架' : '刪除譜架'; sp.textContent = pairOf(seats, sel) >= 0 ? '各自一個譜架' : '和旁邊共用譜架';
       }
     }
@@ -302,10 +316,12 @@ route('/pieces/:id/seating', async ({ id }) => {
     const toSvg = (ev) => { const pt = svg.createSVGPoint(); pt.x = ev.clientX; pt.y = ev.clientY; return pt.matrixTransform(svg.getScreenCTM().inverse()); };
     const mark = () => { if (!dirty) { dirty = true; $('#seat-state').textContent = '尚未儲存'; } };
     // 手指按下去：選「離按的地方最近」的人（不是剛好蓋在最上面的那個），人擠的時候才不會抓到隔壁
+    const ldNow = percLead(seats, pts);
     const pick = (x, y) => {
       let best = -1, bd = 0.45;  // 只認按在圓圈（或樂器）上的，按旁邊空白不會抓到人
       seats.forEach((q, i) => {
         if (vis(i) !== 'on') return;
+        if (tableOf(seats, i) >= 0 && (q.noPerson || ldNow[i] >= 0)) return;  // 放在打擊桌上、沒有人的樂器：看不到，不能抓（拖桌子就好）
         const f = seatFootprint(q, pts.find((p) => p.id === q.part)?.name);
         let dd = Math.hypot(q.x - x, q.y - y);
         if (f) { const r = (standAngle(q, conductorAt()) * Math.PI) / 180, ic = f.kind === 'timpani' ? 0.9 : f.kind === 'paigu' ? 0.68 : 0.42 + f.d / 2; dd = Math.min(dd, Math.hypot(q.x + Math.cos(r) * ic - x, q.y - Math.sin(r) * ic - y) + 0.15); }
@@ -409,6 +425,24 @@ route('/pieces/:id/seating', async ({ id }) => {
     $('#sel-r')?.addEventListener('click', () => sel >= 0 && rotate(sel, 15));
     $('#sel-reset')?.addEventListener('click', () => sel >= 0 && rotate(sel, null));
     $('#sel-edit')?.addEventListener('click', () => sel >= 0 && editExtra(sel));
+    // 小樂器放到打擊桌：找附近（3 公尺內）的打擊桌；沒有就在這樣樂器的位置新增一張「打擊桌」（不坐人）
+    $('#sel-table')?.addEventListener('click', () => {
+      if (sel < 0) return;
+      const s = seats[sel];
+      if (tableOf(seats, sel) >= 0) { delete seats[sel].onTable; dirty = true; draw(); return toast('已從打擊桌拿下來'); }
+      const on = seats.map((q, j) => (tableOf(seats, j) === sel ? j : -1)).filter((j) => j >= 0);
+      if (on.length) { on.forEach((j) => delete seats[j].onTable); dirty = true; draw(); return toast('打擊桌上的樂器都拿下來了'); }
+      const isTable = (q, j) => j !== sel && !q.onTable && seatFootprint(q, pts.find((x) => x.id === q.part)?.name)?.kind === 'table';
+      let best = -1, bd = 3;
+      seats.forEach((q, j) => { if (!isTable(q, j)) return; const d = Math.hypot(q.x - s.x, q.y - s.y); if (d < bd) { bd = d; best = j; } });
+      if (best < 0) {
+        const r = (standAngle(s, conductorAt()) * Math.PI) / 180;
+        seats.push({ k: 'x:' + Math.random().toString(36).slice(2, 10), part: null, inst: '打擊桌', shape: 'table', noPerson: true, x: Math.round((s.x + Math.cos(r) * 0.3) * 20) / 20, y: Math.round((s.y - Math.sin(r) * 0.3) * 20) / 20, ...(typeof s.rot === 'number' ? { rot: s.rot } : {}) });
+        best = seats.length - 1;
+      }
+      seats[sel] = { ...s, onTable: seatId(seats[best]) };
+      dirty = true; draw(); toast(`放到「${seats[best].inst || '打擊桌'}」上了；拖桌子可以整張移動`, 'ok');
+    });
     // 不需要譜架的人：刪掉他的譜架（有共用的先拆開）；再按一次加回來
     $('#sel-nostand')?.addEventListener('click', () => {
       if (sel < 0) return;
@@ -590,7 +624,7 @@ route('/pieces/:id/seating', async ({ id }) => {
       <span class="small muted"><b>長按</b>圓點約半秒（圓圈變色）再拖，才會移動；圓點前的短線是譜架（每個位置連譜架約 1.1 × 1.3 公尺）；點一下選取，再按「左轉／右轉」或拖他的譜架那條線轉方向，兩個人共用一個譜架按「和旁邊共用譜架」；虛線圈是還沒加入網站或手動加的人。換舞台或排法會重新排位。</span></div>
     <div id="seat-sel" class="seat-sel no-print" hidden><b id="sel-name"></b>
       <button class="btn sm" id="sel-l" title="逆時針轉 15 度">⟲ 左轉</button><button class="btn sm" id="sel-r" title="順時針轉 15 度">右轉 ⟳</button>
-      <button class="btn sm ghost" id="sel-reset">朝指揮</button><button class="btn sm ghost" id="sel-here" title="打擊同一個人負責好幾樣樂器時，人畫在哪一樣旁邊">人坐這裡</button><button class="btn sm ghost" id="sel-pair">和旁邊共用譜架</button><button class="btn sm ghost" id="sel-nostand" title="不需要譜架的人（例：打擊背譜、看別人的譜）">刪除譜架</button><button class="btn sm ghost" id="sel-edit">修改／刪除</button><button class="btn sm ghost danger-t" id="sel-drop" title="把這個人從這首的編制拿掉（排人也會一起改）">從這首編制移除</button><button class="btn sm ghost" id="sel-x">完成</button></div>` : ''}
+      <button class="btn sm ghost" id="sel-reset">朝指揮</button><button class="btn sm ghost" id="sel-here" title="打擊同一個人負責好幾樣樂器時，人畫在哪一樣旁邊">人坐這裡</button><button class="btn sm ghost" id="sel-table">放到打擊桌</button><button class="btn sm ghost" id="sel-pair">和旁邊共用譜架</button><button class="btn sm ghost" id="sel-nostand" title="不需要譜架的人（例：打擊背譜、看別人的譜）">刪除譜架</button><button class="btn sm ghost" id="sel-edit">修改／刪除</button><button class="btn sm ghost danger-t" id="sel-drop" title="把這個人從這首的編制拿掉（排人也會一起改）">從這首編制移除</button><button class="btn sm ghost" id="sel-x">完成</button></div>` : ''}
     <div class="seat-filt no-print" id="seat-filt"><span class="small muted">分聲部排：</span>
       <button class="chip-btn" data-sec="">全部</button>${SECTIONS.map((x) => `<button class="chip-btn" data-sec="${x}" style="--c: var(${SEC_VAR[x]})"><i></i>${x}</button>`).join('')}
       <span class="small muted" id="seat-done"></span>${canEdit ? '<button class="btn sm ghost" id="done-reset" title="清掉「已固定」的標記（位置不會變）">取消固定</button>' : ''}</div>
