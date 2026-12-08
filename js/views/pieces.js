@@ -291,7 +291,7 @@ route('/pieces', async () => {
     const fp = list.filter((pc) => ids.has(pc.id)), mins = fp.filter((x) => !x.archived).reduce((n, x) => n + (Number(x.duration_min) || 0), 0);
     return `<details class="pfolder ${f.archived ? 'arch' : ''}" data-folder="${f.id}" ${isOpen(f.id) ? 'open' : ''}>
       <summary><span class="pf-name">📁 ${esc(f.name)}</span>${f.archived ? '<span class="chip">已封存</span>' : ''}<span class="muted small">${fp.length} 首${mins ? `・約 <span class="mono">${Math.round(mins)}</span> 分鐘` : ''}</span>
-        <span class="pf-act"><a class="btn sm" href="#/seating/folder/${f.id}" data-seatf>座位表</a></span>
+        <span class="pf-act"><a class="btn sm" href="#/seating/folder/${f.id}" data-seatf>座位表</a>${p.seatEdit ? ['tutti', 'sizhu'].filter((e) => fp.some((x) => (x.ensemble || 'tutti') === e)).map((e) => `<a class="btn sm ghost" href="#/folder/${f.id}/layout/${e}" data-seatf title="椅子、打擊樂器整場演出都不動">舞台擺設${fp.some((x) => (x.ensemble || 'tutti') !== e) ? `：${e === 'tutti' ? '大團' : '絲竹'}` : ''}</a>`).join('') : ''}</span>
         ${p.officer ? `<span class="pf-act"><button class="btn sm ghost" data-pick="${f.id}">＋ 加曲目</button><button class="btn sm ghost" data-newin="${f.id}">＋ 新增曲目</button><button class="btn sm ghost" data-fedit="${f.id}">改名／刪除</button></span>` : ''}</summary>
       ${fp.length ? `<div class="piece-grid">${fp.map((pc) => card(pc, f)).join('')}</div>` : `<p class="muted small pf-empty">${p.officer ? '還沒有曲目：按「＋ 加曲目」勾選，或把下面的曲目拖進來。' : '還沒有曲目。'}</p>`}
     </details>`;
