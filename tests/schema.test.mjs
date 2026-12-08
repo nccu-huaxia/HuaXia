@@ -1003,3 +1003,14 @@ test('幹部可以審核待核准的人（只能給社員、教學班、槍手�
   assert.equal((await as(O, `select reject_member('${N2}')`)).error, undefined);
   assert.equal((await as(A, `select status from profiles where id='${N2}'`)).rows[0].status, 'inactive');
 });
+
+test('資料夾的舞台擺設：幹部、指導老師可以存，社員不行', async () => {
+  const F = '77777777-7777-7777-7777-777777777779';
+  await as(A, `insert into piece_folders (id, name) values ('${F}', '公演')`);
+  assert.equal((await as(A, `select save_folder_layout('${F}', 'tutti', '{"spots":[{"id":"a","kind":"chair","x":0,"y":2}]}'::jsonb)`)).error, undefined);
+  assert.equal((await as(B, `select layouts->'tutti'->'spots'->0->>'kind' k from piece_folders where id='${F}'`)).rows[0].k, 'chair');
+  assert.ok((await as(B, `select save_folder_layout('${F}', 'tutti', '{}'::jsonb)`)).error);
+  assert.ok((await as(A, `select save_folder_layout('${F}', 'xx', '{}'::jsonb)`)).error);
+  assert.equal((await as(A, `select save_folder_layout('${F}', 'tutti', null)`)).error, undefined);
+  assert.equal((await as(A, `select layouts ? 'tutti' h from piece_folders where id='${F}'`)).rows[0].h, false);
+});

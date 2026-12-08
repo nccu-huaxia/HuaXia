@@ -312,6 +312,7 @@ create table if not exists public.piece_folder_items (
 );
 create index if not exists piece_folder_items_piece on public.piece_folder_items (piece_id);
 alter table public.piece_folders add column if not exists archived boolean not null default false;  -- 封存的資料夾平常不顯示（按「顯示封存」才出現）
+alter table public.piece_folders add column if not exists layouts jsonb not null default '{}'::jsonb;
 
 -- 座位表：每首曲子一份；seats = [{k:'u:<id>'|'r:<id>', part:<part id>, x, y}]（公尺，舞台前緣中央為 0,0）
 create table if not exists public.seating_charts (
@@ -1096,6 +1097,18 @@ create policy pfolder_write on public.piece_folders for all using (public.is_off
 create policy pfitem_read on public.piece_folder_items for select using (public.is_insider());
 create policy pfitem_write on public.piece_folder_items for all using (public.is_officer()) with check (public.is_officer());
 grant select, insert, update, delete on public.piece_folders, public.piece_folder_items to authenticated;
+-- 整場固定的舞台擺設：記在資料夾上（大團、絲竹各一套）
+create or replace function public.save_folder_layout(fid uuid, ens text, layout jsonb) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if not (public.is_officer() or public.has_role('leader') or public.has_role('teacher')) then raise exception '只有幹部、組長、指導老師可以改舞台擺設'; end if;
+  if ens not in ('tutti', 'sizhu') then raise exception '團別不對'; end if;
+  update piece_folders set layouts = case when layout is null then layouts - ens else jsonb_set(layouts, array[ens], layout, true) end where id = fid;
+  if not found then raise exception '找不到這個資料夾'; end if;
+end $$;
+revoke all on function public.save_folder_layout(uuid, text, jsonb) from public, anon;
+grant execute on function public.save_folder_layout(uuid, text, jsonb) to authenticated;
+
 create policy part_read on public.piece_parts for select using (public.is_insider() or public.in_piece(piece_id));
 create policy part_write on public.piece_parts for all using (public.is_officer()) with check (public.is_officer());
 create policy assign_read on public.part_assignments for select using (public.is_insider() or public.in_part(part_id));
