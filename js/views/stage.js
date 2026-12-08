@@ -69,7 +69,7 @@ function toSeats(layout, assigns, extraNames) {
     const sp = a.spot && byId.get(a.spot); if (!sp) continue;
     // 樂器跟著位置，不跟著人：坐椅子的人不畫樂器；站在樂器位置的人畫那個位置的樂器
     const shape = sp.kind === 'chair' ? 'none' : sp.shape || instFootprint(sp.label)?.kind || 'none';
-    const s = { k: a.k, part: a.part, x: sp.x, y: sp.y, spot: sp.id, shape, ...(sp.kind !== 'chair' ? { label: sp.label } : {}), ...(typeof sp.rot === 'number' ? { rot: sp.rot } : {}), ...(sp.noStand ? { noStand: true } : {}) };
+    const s = { k: a.k, part: a.part, x: sp.x, y: sp.y, spot: sp.id, shape, ...(sp.kind !== 'chair' && typeof a.px === 'number' ? { px: a.px, py: a.py } : {}), ...(sp.kind !== 'chair' ? { label: sp.label } : {}), ...(typeof sp.rot === 'number' ? { rot: sp.rot } : {}), ...(sp.noStand ? { noStand: true } : {}) };
     seats.push(s); seatOfSpot.set(sp.id, s);
   }
   for (const sp of spots) {
@@ -110,7 +110,8 @@ export async function fixedSeatingView({ id, pc, folder, ens, order, pts, myAsg,
   const st = { preset: 'hall', ...STAGES.hall, ...(layout.stage || {}) };
   const spotIds = new Set(layout.spots.map((s) => s.id));
   const savedSpot = new Map((saved?.seats || []).filter((s) => s.spot && spotIds.has(s.spot)).map((s) => [`${s.k}|${s.part}`, s.spot]));
-  let assigns = myAsg.map((a) => ({ k: asgKey(a), part: a.part_id, spot: savedSpot.get(`${asgKey(a)}|${a.part_id}`) || null }));
+  const savedPos = new Map((saved?.seats || []).filter((s) => typeof s.px === 'number').map((s) => [`${s.k}|${s.part}`, s]));
+  let assigns = myAsg.map((a) => { const key = `${asgKey(a)}|${a.part_id}`, ps = savedPos.get(key); return { k: asgKey(a), part: a.part_id, spot: savedSpot.get(key) || null, ...(ps ? { px: ps.px, py: ps.py } : {}) }; });
   // 同一個位置不能兩個人：後面的人先拿下來
   { const seen = new Set(); for (const a of assigns) { if (a.spot && seen.has(a.spot)) a.spot = null; if (a.spot) seen.add(a.spot); } }
   const before = JSON.stringify(assigns);
@@ -149,7 +150,39 @@ export async function fixedSeatingView({ id, pc, folder, ens, order, pts, myAsg,
   const bind = () => {
     if (!canEdit) return;
     const svg = $('#fx-box svg');
+    // 打擊的人：長按半秒拖，可以調整他這首站在樂器旁邊的哪裡（樂器不動）
+    let justDragged = false;
+    svg.addEventListener('pointerdown', (e) => {
+      const q0 = svgPoint(svg, e), x0 = q0.x, y0 = st.d - q0.y;
+      let best = -1, bd = 0.45;
+      assigns.forEach((a, i) => {
+        const sp = a.spot && spotOf(a.spot); if (!sp || sp.kind === 'chair') return;
+        if (assigns.some((b, j) => j < i && b.k === a.k && b.spot && spotOf(b.spot)?.kind !== 'chair')) return;  // 同一個人打好幾樣：人只畫在第一樣
+        const px = typeof a.px === 'number' ? a.px : sp.x, py = typeof a.py === 'number' ? a.py : sp.y, d = Math.hypot(px - x0, py - y0);
+        if (d < bd) { bd = d; best = i; }
+      });
+      if (best < 0) return;
+      const a = assigns[best], sp = spotOf(a.spot);
+      const P0 = { x: typeof a.px === 'number' ? a.px : sp.x, y: typeof a.py === 'number' ? a.py : sp.y };
+      const ox = P0.x - x0, oy = P0.y - y0, sx0 = e.clientX, sy0 = e.clientY;
+      if (e.pointerType === 'mouse') e.preventDefault();
+      let armed = false, gone = false;
+      const els = () => $$(`#fx-box .seat[data-spot="${sp.id}"]`);
+      const timer = setTimeout(() => { if (!gone) { armed = true; try { svg.setPointerCapture(e.pointerId); } catch { } els().forEach((g) => g.classList.add('on')); navigator.vibrate?.(15); } }, 350);
+      const move = (ev) => {
+        if (!armed) { if (Math.hypot(ev.clientX - sx0, ev.clientY - sy0) > 8) off(); return; }
+        const q = svgPoint(svg, ev);
+        a.px = Math.round((q.x + ox) * 20) / 20; a.py = Math.round((st.d - q.y + oy) * 20) / 20;
+        els().forEach((g) => g.setAttribute('transform', `translate(${a.px} ${st.d - a.py})`));
+        dirty = true;
+      };
+      const off = () => { gone = true; clearTimeout(timer); svg.removeEventListener('pointermove', move); svg.removeEventListener('pointerup', up); svg.removeEventListener('pointercancel', off); };
+      const up = () => { const was = armed; off(); if (was) { justDragged = true; setTimeout(() => { justDragged = false; }, 50); draw(); } };
+      svg.addEventListener('pointermove', move); svg.addEventListener('pointerup', up); svg.addEventListener('pointercancel', off);
+    });
+    svg.addEventListener('touchmove', (e) => { if (e.cancelable && svg.querySelector('.seat.on')) e.preventDefault(); }, { passive: false });
     svg.addEventListener('click', (e) => {
+      if (justDragged) return;
       const q = svgPoint(svg, e), sp = nearestSpot(layout.spots, q.x, st.d - q.y, pts);
       if (!sp) { pick = null; pickSpot = null; return draw(); }
       const occ = assigns.findIndex((a) => a.spot === sp.id);
@@ -158,7 +191,8 @@ export async function fixedSeatingView({ id, pc, folder, ens, order, pts, myAsg,
         const a = assigns[pick];
         if (occ === pick) { pick = null; return draw(); }
         if (occ >= 0) assigns[occ].spot = a.spot;  // 交換位置（原本沒位置的就換到下面）
-        a.spot = sp.id; pick = null; pickSpot = null; dirty = true; return draw();
+        if (occ >= 0) { delete assigns[occ].px; delete assigns[occ].py; }
+        a.spot = sp.id; delete a.px; delete a.py; pick = null; pickSpot = null; dirty = true; return draw();
       }
       if (occ >= 0) { pick = occ; pickSpot = null; } else { pickSpot = pickSpot === sp.id ? null : sp.id; }
       draw();
@@ -216,7 +250,7 @@ export async function fixedSeatingView({ id, pc, folder, ens, order, pts, myAsg,
   return `<a class="back no-print" href="#/pieces/${id}">← ${esc(pc.title)}</a>${nav}
     <div class="page-head"><div><h1>座位表</h1><div class="sub">${esc(pc.title)}・整場固定擺設（椅子、樂器不動，只排人）<span id="fx-state" class="chip"></span></div></div>
       <div class="actions no-print">${canEdit ? `<a class="btn ghost" href="#/folder/${folder.id}/layout/${ens}">編輯舞台擺設</a><button class="btn ghost" id="fx-auto">自動排進空位</button>` : ''}<button class="btn ghost" id="fx-link">複製連結</button><button class="btn" id="fx-print">列印</button>${canEdit ? '<button class="btn pri" id="fx-save">儲存</button>' : ''}</div></div>
-    ${canEdit ? '<p class="small muted fx-hint no-print">換位置：<b>點一個人，再點要去的位置</b>（空椅子或樂器）；點到別人的位置就是兩人交換。椅子、打擊樂器整場都在同樣的地方，要改擺設請按「編輯舞台擺設」。</p>' : ''}
+    ${canEdit ? '<p class="small muted fx-hint no-print">換位置：<b>點一個人，再點要去的位置</b>（空椅子或樂器）；點到別人的位置就是兩人交換。打擊的人可以<b>長按半秒拖</b>，調整他站在樂器旁邊的哪裡。椅子、打擊樂器整場都在同樣的地方，要改擺設請按「編輯舞台擺設」。</p>' : ''}
     <div id="fx-bar" class="fx-bar no-print" hidden><b id="fx-what"></b><button class="btn sm ghost" id="fx-off">移到「還沒排位置」</button><button class="btn sm ghost" id="fx-who">填誰打</button><button class="btn sm ghost" id="fx-x">取消</button></div>
     <div id="fx-box" class="seat-box"></div>
     <div class="no-print"><h3 class="small" id="fx-untitle" style="margin:10px 0 0"></h3><div id="fx-tray" class="fx-tray"></div></div>`;
