@@ -470,3 +470,14 @@ test('「空位」只是這首的標記，打擊位置一樣時不搬；之前�
   assert.deepEqual(r.seats.map((q) => q.k).sort(), ['x:B', 'x:MINE']);
   assert.ok(r.changed);
 });
+
+test('還沒加入網站的人加入後：座位表接到帳號，位置不變', async () => {
+  const { carryGuestSeats } = await import('../js/logic.js');
+  const saved = [{ k: 'g:王小明', part: 'p1', x: 3, y: 4, rot: 20 }, { k: 'g:李大華', part: 'p1', x: 1, y: 1, pair: 'g:王小明|p1' }];
+  const asg = [{ part_id: 'p1', user_id: 'u9' }, { part_id: 'p1', guest_name: '李大華' }];
+  const people = new Map([['u9', { real_name: '王 小明', display_name: '小明' }]]);
+  const r = carryGuestSeats(saved, asg, people);
+  assert.deepEqual(r[0], { k: 'u:u9', part: 'p1', x: 3, y: 4, rot: 20 });
+  assert.equal(r[1].pair, 'u:u9|p1');
+  assert.deepEqual(carryGuestSeats(saved, [{ part_id: 'p1', user_id: 'u8' }], people), saved);   // 名字對不上就不動
+});

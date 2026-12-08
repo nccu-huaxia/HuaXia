@@ -669,3 +669,26 @@ export function syncStageExtras(dst, src) {
   const changed = JSON.stringify((dst || []).filter(isStageExtra)) !== JSON.stringify(add) || keep.length + add.length !== (dst || []).length;
   return { seats: next, changed };
 }
+
+// 本來用名字排進來（還沒加入網站）的人，加入網站後變成帳號：座位表裡把他原本的位置接到帳號上，不用重拉
+// people：Map(使用者 id → { real_name, display_name })；ringers：[{ id, name }]
+export function carryGuestSeats(saved, asg, people, ringers = []) {
+  const norm = (s) => String(s || '').replace(/\s+/g, '').toLowerCase();
+  const have = new Set(asg.map((a) => `${asgKey(a)}|${a.part_id}`));
+  const savedIds = new Set(saved.map((s) => `${s.k}|${s.part}`));
+  const rename = new Map();
+  const out = saved.map((s) => {
+    if (!String(s.k).startsWith('g:') || have.has(`${s.k}|${s.part}`)) return s;
+    const nm = norm(String(s.k).slice(2));
+    const hit = asg.find((a) => a.part_id === s.part && !savedIds.has(`${asgKey(a)}|${a.part_id}`) && (
+      (a.user_id && [people.get(a.user_id)?.real_name, people.get(a.user_id)?.display_name].some((x) => x && norm(x) === nm)) ||
+      (a.ringer_id && norm(ringers.find((r) => r.id === a.ringer_id)?.name) === nm)));
+    if (!hit) return s;
+    const k = asgKey(hit);
+    savedIds.add(`${k}|${s.part}`);
+    rename.set(`${s.k}|${s.part}`, `${k}|${s.part}`);
+    return { ...s, k };
+  });
+  if (!rename.size) return out;
+  return out.map((s) => ({ ...s, ...(s.pair && rename.has(s.pair) ? { pair: rename.get(s.pair) } : {}), ...(s.onTable && rename.has(s.onTable) ? { onTable: rename.get(s.onTable) } : {}) }));
+}

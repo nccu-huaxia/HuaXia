@@ -1,6 +1,6 @@
 // 座位表：依編制自動排位，拖曳微調；可以手動加樂器（打名字）；大團／絲竹可以一首一首往下排；幹部與組長可以儲存
 import { sb, state, route, go, esc, run, toast, empty, nameOf, formDialog, $, $$ } from '../core.js';
-import { byTitle, asgKey, copySeats, percLayout, applyPercLayout, percGhosts, syncStageExtras, stageShape, onStage, instFootprint, seatFootprint, INST_SHAPES, percLead, isPercPart, STAGES, SEAT_STYLES, SECTIONS, autoSeat, reconcileSeats, conductorAt, guessSection, STAND_AHEAD } from '../logic.js';
+import { byTitle, carryGuestSeats, asgKey, copySeats, percLayout, applyPercLayout, percGhosts, syncStageExtras, stageShape, onStage, instFootprint, seatFootprint, INST_SHAPES, percLead, isPercPart, STAGES, SEAT_STYLES, SECTIONS, autoSeat, reconcileSeats, conductorAt, guessSection, STAND_AHEAD } from '../logic.js';
 
 export const ENSEMBLE = { tutti: '大團', sizhu: '絲竹' };
 const isExtra = (s) => String(s.k).startsWith('x:');
@@ -208,7 +208,7 @@ route('/pieces/:id/seating', async ({ id }) => {
   const saved = chart.data;
   const st = { preset: 'hall', style: 'arc', ...STAGES.hall, ...(saved?.stage || {}) };
   let seats, missing = [];
-  if (saved?.seats?.length) ({ seats, missing } = reconcileSeats(saved.seats, pts, myAsg));
+  if (saved?.seats?.length) ({ seats, missing } = reconcileSeats(carryGuestSeats(saved.seats, myAsg, state.people, rs), pts, myAsg));
   else seats = autoSeat(pts, myAsg, st);
   let dirty = !saved, savedNow = !!saved, sel = -1;
   // 分聲部排：上面點選要排的聲部（可以多選），只顯示這幾個聲部；儲存後這幾個聲部「固定」，之後淡淡地一直顯示在座位表上
