@@ -648,8 +648,8 @@ export function percGhosts(layout, parts) {
   return [...layout].filter(([k]) => !have.has(k)).flatMap(([, list]) => list).filter((g) => !g.onTable);
 }
 
-// 手動加在台上的打擊東西（打擊桌、不坐人的樂器、名稱是打擊的樂器）：「打擊位置一樣」的曲目整個照搬
-export const isStageExtra = (q) => String(q?.k || '').startsWith('x:') && (!!q.noPerson || !!q.shape || guessSection(q.inst) === '打擊');
+// 座位表上手動加的樂器（打擊桌、鍵盤、外聘的樂器…，有沒有人都算）：「打擊位置一樣」的曲目整個照搬
+export const isStageExtra = (q) => String(q?.k || '').startsWith('x:');
 // 位置、形狀、方向照來源；誰在打（名字、有沒有人、人的位置）每首自己的；這首原本沒有的樂器先當成「不坐人」
 export function syncStageExtras(dst, src) {
   const keep = (dst || []).filter((q) => !isStageExtra(q));
