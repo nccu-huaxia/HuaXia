@@ -443,3 +443,12 @@ test('打擊位置一樣：打擊桌、不坐人的樂器整個照搬；放在�
   assert.equal(a.seats[0].onTable, 'x:T|null');
   assert.deepEqual(percGhosts(lay, []), []);   // 桌上的不畫淡色
 });
+
+test('三角鐵、木魚這些是手拿的小樂器', async () => {
+  const { instFootprint } = await import('../js/logic.js');
+  assert.equal(instFootprint('三角鐵').kind, 'triangle');
+  assert.equal(instFootprint('Tri.').kind, 'triangle');
+  assert.equal(instFootprint('木魚').kind, 'small');
+  assert.equal(instFootprint('風鈴').kind, 'small');
+  assert.equal(instFootprint('鈴鼓').kind, 'drum');
+});

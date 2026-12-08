@@ -393,7 +393,7 @@ export function percLead(seats, parts) {
 export const INST_SHAPES = {
   zheng: ['古箏', 1.65, 0.4], yangqin: ['揚琴', 1.2, 0.5], timpani: ['定音鼓（四顆）', 2.4, 1.3], paigu: ['排鼓', 1.2, 0.6],
   drum: ['大鼓', 0.9, 0.9], snare: ['小鼓', 0.6, 0.6], gong: ['低鑼（鑼架）', 1.0, 0.5], smallgong: ['大鑼／小鑼（手拿）', 0.6, 0.45], cymbal: ['鈸', 0.6, 0.45],
-  yunluo: ['雲鑼', 0.7, 0.5], glock: ['鋼片琴', 0.9, 0.45], table: ['打擊桌（小樂器）', 1.2, 0.6], keys: ['鍵盤', 1.4, 0.45],
+  yunluo: ['雲鑼', 0.7, 0.5], glock: ['鋼片琴', 0.9, 0.45], table: ['打擊桌', 1.2, 0.6], triangle: ['三角鐵', 0.5, 0.35], small: ['手拿小樂器（木魚、響板…）', 0.5, 0.35], keys: ['鍵盤', 1.4, 0.45],
 };
 const shapeOf = (k) => { const v = INST_SHAPES[k]; return v ? { kind: k === 'snare' ? 'drum' : k, w: v[1], d: v[2] } : null; };
 // 座位上的樂器形狀：手動選的形狀（shape）優先，'none' 是只畫譜架；沒選就依名稱判斷
@@ -413,6 +413,9 @@ export function instFootprint(name) {
   if (/低鑼|鑼架/.test(n)) return { kind: 'gong', w: 1.0, d: 0.5 };
   if (/鑼/.test(n)) return { kind: 'smallgong', w: 0.6, d: 0.45 };
   if (/吊[拔鈸钹]|鈸|鐃|镲|拔/.test(n)) return { kind: 'cymbal', w: 0.6, d: 0.45 };
+  // 手拿的小樂器：三角鐵畫成小三角形，其他（木魚、響板、沙鈴、風鈴…）畫成小方塊；都可以放打擊桌
+  if (/三角鐵/.test(n)) return { kind: 'triangle', w: 0.5, d: 0.35 };
+  if (/木魚|響板|沙鈴|沙錘|風鈴|碰鈴|梆子|手鈴|鈴$/.test(n)) return { kind: 'small', w: 0.5, d: 0.35 };
   if (/鼓/.test(n)) return { kind: 'drum', w: 0.6, d: 0.6 };
   if (guessSection(n) === '打擊' || /木魚|三角鐵|梆子|響板|沙鈴|鈴|鐘琴|木琴|打擊/.test(n)) return { kind: 'table', w: 1.2, d: 0.6 };
   return null;
