@@ -1,5 +1,6 @@
 // 座位表：依編制自動排位，拖曳微調；可以手動加樂器（打名字）；大團／絲竹可以一首一首往下排；幹部與組長可以儲存
 import { sb, state, route, go, esc, run, toast, empty, nameOf, formDialog, $, $$ } from '../core.js';
+import { fixedSeatingView } from './stage.js';
 import { byTitle, asgKey, copySeats, percLayout, applyPercLayout, percGhosts, syncStageExtras, stageShape, onStage, instFootprint, seatFootprint, INST_SHAPES, percLead, isPercPart, STAGES, SEAT_STYLES, SECTIONS, autoSeat, reconcileSeats, conductorAt, guessSection, STAND_AHEAD } from '../logic.js';
 
 export const ENSEMBLE = { tutti: '大團', sizhu: '絲竹' };
@@ -87,7 +88,8 @@ export function seatIsOut(stage, s, fp, follow) {
   return !onStage(stage, s.x, s.y);
 }
 // vis(i)：'on' 正常、'dim' 淡淡顯示且不能拖（已固定的聲部）、'hide' 不畫
-export function seatSvg({ stage, seats, parts, ringers, interactive = false, compact = false, sel = -1, vis = null, ghosts = [] }) {
+// empties：固定擺設裡這首沒人坐的椅子（淡淡的圓圈、寫聲部）；selSpot：被選取的擺設位置
+export function seatSvg({ stage, seats, parts, ringers, interactive = false, compact = false, sel = -1, vis = null, ghosts = [], empties = [], selSpot = null }) {
   const w = stage.w, d = stage.d, pad = 0.6;
   const partOf = new Map(parts.map((p) => [p.id, p]));
   const c = conductorAt();
@@ -101,7 +103,7 @@ export function seatSvg({ stage, seats, parts, ringers, interactive = false, com
     const pt = partOf.get(s.part); const sec = pt?.section || guessSection(pt?.name || s.inst) || '';
     const L = lead[i], at = s, perc = isPercPart(pt) || (isExtra(s) && !!seatFootprint(s) && !['zheng', 'yangqin', 'keys'].includes(seatFootprint(s).kind));
     const name = seatLabel(s.k, ringers, s) || (isExtra(s) ? '（未填）' : '');
-    const inst = isExtra(s) ? (s.inst || '') : (pt?.name || '');
+    const inst = s.label || (isExtra(s) ? (s.inst || '') : (pt?.name || ''));  // label：固定擺設裡樂器位置的名稱
     // 譜架：座位前方（朝指揮）STAND_AHEAD 公尺的一條短線
     const pj = pairOf(seats, i);
     const tj = tableOf(seats, i), onT = tj >= 0;
@@ -123,12 +125,12 @@ export function seatSvg({ stage, seats, parts, ringers, interactive = false, com
     const body = solo && onT ? '' : solo ? (fp ? '' : `<rect class="solo-mk" x="-0.3" y="-0.2" width="0.6" height="0.4" rx="0.06" /><text class="it" y="0.05">${esc(inst.slice(0, 5))}</text>`) : L >= 0 ? '' : `<circle r="0.36" /><text class="nm" y="0.06">${esc(compact ? shortName(name) : name.slice(0, 4))}</text>
       ${compact || (perc && fp) || onT ? '' : `<text class="pt" y="-0.46">${esc(inst.slice(0, 5))}</text>`}`;
     const cls = `${interactive ? 'drag' : ''} ${isExtra(s) || isGuest(s) ? 'extra' : ''} ${sel === i ? 'sel' : ''} ${out ? 'out' : ''} ${L >= 0 ? 'follow' : ''} ${vis && vis(i) === 'dim' ? 'dim' : ''}`;
-    const attrs = `data-i="${i}" transform="translate(${at.x} ${Y(at.y)})" style="--c: var(${SEC_VAR[sec] || '--muted'})"`;
+    const attrs = `data-i="${i}" ${s.spot ? `data-spot="${s.spot}"` : ''} transform="translate(${at.x} ${Y(at.y)})" style="--c: var(${SEC_VAR[sec] || '--muted'})"`;
     const title = `<title>${esc(name)}・${esc(inst)}${isGuest(s) ? '（還沒加入網站）' : ''}${out ? '・超出舞台' : ''}</title>`;
     // 分兩層：譜架、樂器在下層；人的圓圈在上層，所以點人一定點得到，不會點到旁邊的譜架或樂器
     return {
       u: `<g class="seat-u ${cls}" ${attrs}>${title}${standSvg(ang, interactive && sel === i, fp, pj >= 0 || (solo && !hostStand) || !!s.noStand || onT)}${pj > i ? sharedStand(s, seats[pj]) : ''}${instLbl}</g>`,
-      o: body ? `<g class="seat ${cls}" data-i="${i}" transform="translate(${pp.x} ${Y(pp.y)})" style="--c: var(${SEC_VAR[sec] || '--muted'})">${title}${body}</g>` : '',
+      o: body ? `<g class="seat ${cls}" data-i="${i}" ${s.spot ? `data-spot="${s.spot}"` : ''} transform="translate(${pp.x} ${Y(pp.y)})" style="--c: var(${SEC_VAR[sec] || '--muted'})">${title}${body}</g>` : '',
     };
   };
   // 共用的譜架：兩人中間、朝兩人平均的方向往前，畫寬一點
@@ -169,7 +171,9 @@ export function seatSvg({ stage, seats, parts, ringers, interactive = false, com
     <text class="aud" x="0" y="${d + 0.62}">觀　眾　席</text>
     <g class="cond" transform="translate(${c.x} ${Y(c.y)})"><rect x="-0.35" y="-0.22" width="0.7" height="0.44" rx="0.08" /><text y="0.065">指揮</text></g>
     ${ghosts.map((g) => { const f = instFootprint(g.name), ang = standAngle(g, conductorAt()), r = (ang * Math.PI) / 180, ic = f ? instCenter(f) : 0.5;
-      return `<g class="seat-u ghost" transform="translate(${g.x} ${Y(g.y)})" style="--c: var(--s-perc)"><title>${esc(g.name)}（這首沒有，但還擺在台上）</title>${standSvg(ang, false, f)}<text class="it" x="${(Math.cos(r) * ic).toFixed(2)}" y="${(Math.sin(r) * ic + 0.05).toFixed(2)}">${esc(String(g.name).slice(0, 6))}</text><text class="it-p" x="${(Math.cos(r) * ic).toFixed(2)}" y="${(Math.sin(r) * ic + 0.22).toFixed(2)}">這首沒人打</text></g>`; }).join('')}
+      return `<g class="seat-u ghost ${g.spot && g.spot === selSpot ? 'sel-spot' : ''}" ${g.spot ? `data-spot="${g.spot}"` : ''} transform="translate(${g.x} ${Y(g.y)})" style="--c: var(--s-perc)"><title>${esc(g.name)}（這首沒有，但還擺在台上）</title>${standSvg(ang, false, f)}<text class="it" x="${(Math.cos(r) * ic).toFixed(2)}" y="${(Math.sin(r) * ic + 0.05).toFixed(2)}">${esc(String(g.name).slice(0, 6))}</text><text class="it-p" x="${(Math.cos(r) * ic).toFixed(2)}" y="${(Math.sin(r) * ic + 0.22).toFixed(2)}">這首沒人打</text></g>`; }).join('')}
+    ${empties.map((e) => { const ang = standAngle(e, conductorAt());
+      return `<g class="seat-u empty-chair ${e.spot === selSpot ? 'sel-spot' : ''}" data-spot="${e.spot}" transform="translate(${e.x} ${Y(e.y)})" style="--c: var(${SEC_VAR[e.section] || '--muted'})">${standSvg(ang, false, null, !!e.noStand)}<circle r="0.36" /><text class="nm" y="0.06">${esc(e.mark || '空')}</text>${compact ? '' : `<text class="pt" y="-0.46">${esc(String(e.label || '').slice(0, 5))}</text>`}</g>`; }).join('')}
     ${(() => { const g = order.filter((i) => !vis || vis(i) !== 'hide').map((i) => seat(seats[i], i)); return g.map((x) => x.u).join('') + links + g.map((x) => x.o).join(''); })()}
   </svg>`;
 }
@@ -192,11 +196,16 @@ route('/pieces/:id/seating', async ({ id }) => {
   let folder = null, order = live.filter((x) => (x.ensemble || 'tutti') === ens);
   const fid = (() => { try { return sessionStorage.getItem('seatFolder'); } catch { return null; } })();
   if (fid) {
-    const [{ data: fd }, { data: fi }] = await Promise.all([sb.from('piece_folders').select('id,name').eq('id', fid).maybeSingle(), sb.from('piece_folder_items').select('piece_id').eq('folder_id', fid)]);
+    const [{ data: fd }, { data: fi }] = await Promise.all([sb.from('piece_folders').select('id,name,layouts').eq('id', fid).maybeSingle(), sb.from('piece_folder_items').select('piece_id').eq('folder_id', fid)]);
     const ids = new Set((fi || []).map((x) => x.piece_id));
     if (fd && ids.has(id)) { folder = fd; order = live.filter((x) => ids.has(x.id)); }
   }
   const at = order.findIndex((x) => x.id === id);
+  // 資料夾有「整場固定擺設」：椅子、樂器不動，只排人
+  if (folder && folder.layouts?.[ens]?.spots?.length) {
+    const pts0 = parts.data || [];
+    return fixedSeatingView({ id, pc: pc.data, folder, ens, order, pts: pts0, myAsg: (asg.data || []).filter((a) => pts0.some((x) => x.id === a.part_id)), rs: ringers.data || [], saved: chart.data, canEdit: p.seatEdit });
+  }
   // 打擊位置一樣：可以勾任何曲目（大團、絲竹都可以）；資料夾／同一團的排前面
   const inOrder = new Set(order.map((x) => x.id));
   const shareList = [...order, ...live.filter((x) => !inOrder.has(x.id))];
@@ -667,7 +676,7 @@ route('/pieces/:id/seating', async ({ id }) => {
       ${next ? `<a class="btn sm" data-goto href="#/pieces/${next.id}/seating">${esc(next.title)} →</a>` : '<span></span>'}</nav>` : '';
   return `<a class="back no-print" href="#/pieces/${id}">← ${esc(pc.data.title)}</a>${nav}
     <div class="page-head"><div><h1>座位表</h1><div class="sub">${ENSEMBLE[ens]}・${esc(pc.data.title)}・${seats.length + missing.length} 個位置・譜架 <span id="stand-n">${standCount(seats, pts)}</span> 個<span id="seat-state" class="chip"></span></div></div>
-      <div class="actions no-print">${canEdit ? '<button class="btn ghost" id="add-extra">＋ 新增樂器</button><button class="btn ghost" id="seat-auto">依編制重新排位</button><button class="btn ghost" id="seat-copy">複製到其他首</button>' : ''}<button class="btn ghost" id="seat-link">複製連結</button><button class="btn" id="seat-print">列印</button>${canEdit ? '<button class="btn pri" id="seat-save">儲存</button>' : ''}</div></div>
+      <div class="actions no-print">${canEdit ? '<button class="btn ghost" id="add-extra">＋ 新增樂器</button><button class="btn ghost" id="seat-auto">依編制重新排位</button><button class="btn ghost" id="seat-copy">複製到其他首</button>' : ''}${canEdit && folder ? `<a class="btn ghost" href="#/folder/${folder.id}/layout/${ens}" title="椅子、打擊樂器整場演出都不動，每首只排人">整場固定擺設</a>` : ''}<button class="btn ghost" id="seat-link">複製連結</button><button class="btn" id="seat-print">列印</button>${canEdit ? '<button class="btn pri" id="seat-save">儲存</button>' : ''}</div></div>
     ${canEdit ? `<div class="seat-tools no-print">
       <label>舞台<select id="st-preset">${presetOpts}</select></label>
       <label class="st-custom">寬（公尺）<input id="st-w" type="number" min="4" max="30" step="0.5" value="${st.w}"></label>

@@ -1,0 +1,356 @@
+// 整場固定的舞台擺設：椅子、打擊樂器、打擊桌……整場演出都不動，每首只排「誰坐哪裡」
+// 擺設記在資料夾上（piece_folders.layouts.tutti／sizhu）；每首的座位表照樣存在 seating_charts，
+// 每個人多記一個 spot（坐哪個位置），x、y 直接用那個位置的座標，所以列印、曲目頁的小座位表都不用改。
+import { sb, state, route, $, $$, esc, toast, empty, formDialog } from '../core.js';
+import { seatSvg, seatLabel, standAngle } from './seating.js';
+import { byTitle, percKey, isPercPart, seatFootprint, instFootprint, guessSection, asgKey, STAGES, SECTIONS, canonInst, conductorAt } from '../logic.js';
+
+const ENS = { tutti: '大團', sizhu: '絲竹' };
+const rid = () => 's' + Math.random().toString(36).slice(2, 9);
+const isX = (s) => String(s.k).startsWith('x:');
+
+// ---------- 從某一首的座位表產生擺設 ----------
+export function layoutFromSeats(seats, parts, stage) {
+  const byId = new Map(parts.map((p) => [p.id, p]));
+  const idOf = new Map(), spots = [];
+  const sid = (s) => `${s.k}|${s.part}`;
+  for (const s of seats) {
+    const pt = byId.get(s.part), id = rid();
+    idOf.set(sid(s), id);
+    const base = { id, x: s.x, y: s.y, ...(typeof s.rot === 'number' ? { rot: s.rot } : {}), ...(s.noStand ? { noStand: true } : {}) };
+    if (isX(s)) {
+      const table = s.noPerson && (s.shape === 'table' || /桌/.test(s.inst || ''));
+      const holder = /^(空位?|保留位?|預留位?)\d*$/.test(String(s.inst || '').trim());
+      spots.push({ ...base, kind: table ? 'obj' : holder ? 'chair' : 'inst', label: s.inst || '', extra: !holder, ...(s.shape ? { shape: s.shape } : {}), section: guessSection(s.inst) || '' });
+    } else if (isPercPart(pt)) {
+      spots.push({ ...base, kind: 'inst', label: pt.name, section: '打擊', _seat: s });
+    } else {
+      spots.push({ ...base, kind: 'chair', label: pt?.name || '', section: pt?.section || guessSection(pt?.name) || '', _seat: s });
+    }
+  }
+  // 共用譜架、打擊桌：改成指向擺設裡的位置
+  seats.forEach((s) => {
+    const sp = spots.find((x) => x.id === idOf.get(sid(s)));
+    if (s.pair && idOf.has(s.pair)) sp.pair = idOf.get(s.pair);
+    if (s.onTable && idOf.has(s.onTable)) sp.onTable = idOf.get(s.onTable);
+  });
+  // 這首的人坐哪裡（產生擺設的那首直接排好）
+  const assigns = spots.filter((x) => x._seat).map((x) => ({ k: x._seat.k, part: x._seat.part, spot: x.id }));
+  spots.forEach((x) => delete x._seat);
+  return { layout: { stage: { preset: stage.preset, w: stage.w, d: stage.d }, spots }, assigns };
+}
+
+// ---------- 自動把還沒排的人放進空位 ----------
+export function autoFill(assigns, spots, parts) {
+  const byId = new Map(parts.map((p) => [p.id, p]));
+  const used = new Set(assigns.filter((a) => a.spot).map((a) => a.spot));
+  const free = (f) => spots.filter((s) => !used.has(s.id) && f(s));
+  for (const a of assigns) {
+    if (a.spot) continue;
+    const pt = byId.get(a.part); if (!pt) continue;
+    let cand;
+    if (isPercPart(pt)) cand = free((s) => s.kind === 'inst' && !s.extra && percKey(s.label) === percKey(pt.name));
+    else {
+      cand = free((s) => s.kind === 'chair' && canonInst(s.label, true) === canonInst(pt.name, true));
+      if (!cand.length) { const sec = pt.section || guessSection(pt.name); cand = free((s) => s.kind === 'chair' && s.section === sec); }
+      if (!cand.length) cand = free((s) => s.kind === 'chair');
+    }
+    if (cand.length) { a.spot = cand[0].id; used.add(cand[0].id); }
+  }
+  return assigns;
+}
+
+// 畫面用：把擺設＋這首誰坐哪裡，換成座位表的格式
+function toSeats(layout, assigns, extraNames) {
+  const spots = layout.spots, byId = new Map(spots.map((s) => [s.id, s]));
+  const seats = [], empties = [], ghosts = [];
+  const seatOfSpot = new Map();
+  for (const a of assigns) {
+    const sp = a.spot && byId.get(a.spot); if (!sp) continue;
+    // 樂器跟著位置，不跟著人：坐椅子的人不畫樂器；站在樂器位置的人畫那個位置的樂器
+    const shape = sp.kind === 'chair' ? 'none' : sp.shape || instFootprint(sp.label)?.kind || 'none';
+    const s = { k: a.k, part: a.part, x: sp.x, y: sp.y, spot: sp.id, shape, ...(sp.kind !== 'chair' ? { label: sp.label } : {}), ...(typeof sp.rot === 'number' ? { rot: sp.rot } : {}), ...(sp.noStand ? { noStand: true } : {}) };
+    seats.push(s); seatOfSpot.set(sp.id, s);
+  }
+  for (const sp of spots) {
+    if (seatOfSpot.has(sp.id)) continue;
+    if (sp.kind === 'obj' || (sp.kind === 'inst' && sp.extra)) {
+      const nm = extraNames[sp.id] || '';
+      const s = { k: 'x:' + sp.id, part: null, inst: sp.label, x: sp.x, y: sp.y, spot: sp.id, ...(sp.shape ? { shape: sp.shape } : {}), ...(typeof sp.rot === 'number' ? { rot: sp.rot } : {}), ...(nm ? { name: nm } : { noPerson: true }), ...(sp.noStand ? { noStand: true } : {}) };
+      seats.push(s); seatOfSpot.set(sp.id, s);
+    } else if (sp.kind === 'inst') ghosts.push({ name: sp.label, x: sp.x, y: sp.y, spot: sp.id, ...(typeof sp.rot === 'number' ? { rot: sp.rot } : {}) });
+    else empties.push({ spot: sp.id, x: sp.x, y: sp.y, label: sp.label, section: sp.section, noStand: sp.noStand, ...(typeof sp.rot === 'number' ? { rot: sp.rot } : {}) });
+  }
+  // 共用譜架、打擊桌
+  for (const sp of spots) {
+    const s = seatOfSpot.get(sp.id); if (!s) continue;
+    if (sp.pair && seatOfSpot.has(sp.pair)) s.pair = `${seatOfSpot.get(sp.pair).k}|${seatOfSpot.get(sp.pair).part}`;
+    if (sp.onTable && seatOfSpot.has(sp.onTable)) { const t = seatOfSpot.get(sp.onTable); s.onTable = `${t.k}|${t.part}`; }
+  }
+  return { seats, empties, ghosts };
+}
+
+// 按的地方最近的擺設位置（樂器也看樂器本身的位置）
+function nearestSpot(spots, x, y, parts) {
+  let best = null, bd = 0.6;
+  for (const sp of spots) {
+    let d = Math.hypot(sp.x - x, sp.y - y);
+    const f = sp.kind !== 'chair' ? seatFootprint({ inst: sp.label, shape: sp.shape }, sp.label) : null;
+    if (f) { const r = (standAngle(sp, conductorAt()) * Math.PI) / 180, ic = f.kind === 'timpani' ? 0.9 : f.kind === 'paigu' ? 0.68 : 0.42 + f.d / 2; d = Math.min(d, Math.hypot(sp.x + Math.cos(r) * ic - x, sp.y - Math.sin(r) * ic - y)); }
+    if (d < bd) { bd = d; best = sp; }
+  }
+  return best;
+}
+const svgPoint = (svg, ev) => { const pt = svg.createSVGPoint(); pt.x = ev.clientX; pt.y = ev.clientY; return pt.matrixTransform(svg.getScreenCTM().inverse()); };
+
+// ---------- 每首：誰坐哪裡（椅子、樂器不動，只動人） ----------
+export async function fixedSeatingView({ id, pc, folder, ens, order, pts, myAsg, rs, saved, canEdit }) {
+  const layout = folder.layouts[ens];
+  const st = { preset: 'hall', ...STAGES.hall, ...(layout.stage || {}) };
+  const spotIds = new Set(layout.spots.map((s) => s.id));
+  const savedSpot = new Map((saved?.seats || []).filter((s) => s.spot && spotIds.has(s.spot)).map((s) => [`${s.k}|${s.part}`, s.spot]));
+  let assigns = myAsg.map((a) => ({ k: asgKey(a), part: a.part_id, spot: savedSpot.get(`${asgKey(a)}|${a.part_id}`) || null }));
+  // 同一個位置不能兩個人：後面的人先拿下來
+  { const seen = new Set(); for (const a of assigns) { if (a.spot && seen.has(a.spot)) a.spot = null; if (a.spot) seen.add(a.spot); } }
+  const before = JSON.stringify(assigns);
+  autoFill(assigns, layout.spots, pts);
+  let dirty = !saved || JSON.stringify(assigns) !== before || saved?.stage?.fixed !== folder.id;
+  const extraNames = { ...(saved?.stage?.extraNames || {}) };
+  let pick = null, pickSpot = null;  // 選取的人（assigns 的位置）、選取的空位
+  const at = order.findIndex((x) => x.id === id);
+  const prev = at > 0 ? order[at - 1] : null, next = at >= 0 && at < order.length - 1 ? order[at + 1] : null;
+  const name = (a) => seatLabel(a.k, rs, a) || a.k.slice(2);
+  const partName = (a) => pts.find((p) => p.id === a.part)?.name || '';
+  const spotOf = (sid) => layout.spots.find((s) => s.id === sid);
+
+  const draw = () => {
+    const { seats, empties, ghosts } = toSeats(layout, assigns, extraNames);
+    const selI = pick != null ? seats.findIndex((s) => s.k === assigns[pick].k && s.part === assigns[pick].part) : -1;
+    $('#fx-box').innerHTML = seatSvg({ stage: st, seats, parts: pts, ringers: rs, sel: selI, empties, ghosts, selSpot: pickSpot });
+    const un = assigns.map((a, i) => (a.spot ? -1 : i)).filter((i) => i >= 0);
+    $('#fx-tray').innerHTML = un.length ? un.map((i) => `<button data-a="${i}" class="${pick === i ? 'on' : ''}">${esc(name(assigns[i]))}・${esc(partName(assigns[i]))}</button>`).join('') : '<span class="small muted">每個人都有位置了</span>';
+    $('#fx-untitle').textContent = `還沒排位置（${un.length}）`;
+    const bar = $('#fx-bar');
+    if (pick != null) {
+      const a = assigns[pick];
+      bar.hidden = false;
+      $('#fx-what').textContent = `${name(a)}・${partName(a)}：再點一個位置（空的椅子、樂器，或別人的位置＝交換）`;
+      $('#fx-off').hidden = !a.spot; $('#fx-who').hidden = true;
+    } else if (pickSpot) {
+      const sp = spotOf(pickSpot);
+      bar.hidden = false;
+      $('#fx-what').textContent = sp.kind === 'chair' ? `空位：${sp.label || '椅子'}（點下面「還沒排位置」的人，再點這裡）` : `${sp.label}${extraNames[sp.id] ? `：${extraNames[sp.id]} 打` : ''}`;
+      $('#fx-off').hidden = true; $('#fx-who').hidden = !(canEdit && (sp.extra || sp.kind === 'obj'));
+    } else bar.hidden = true;
+    $('#fx-state').textContent = dirty ? '尚未儲存' : '已儲存';
+    bind();
+  };
+  const bind = () => {
+    if (!canEdit) return;
+    const svg = $('#fx-box svg');
+    svg.addEventListener('click', (e) => {
+      const q = svgPoint(svg, e), sp = nearestSpot(layout.spots, q.x, st.d - q.y, pts);
+      if (!sp) { pick = null; pickSpot = null; return draw(); }
+      const occ = assigns.findIndex((a) => a.spot === sp.id);
+      if (pick != null) {
+        if (sp.kind === 'obj' || sp.extra) { toast('這是手動加的樂器或打擊桌，點它可以填誰打'); return; }
+        const a = assigns[pick];
+        if (occ === pick) { pick = null; return draw(); }
+        if (occ >= 0) assigns[occ].spot = a.spot;  // 交換位置（原本沒位置的就換到下面）
+        a.spot = sp.id; pick = null; pickSpot = null; dirty = true; return draw();
+      }
+      if (occ >= 0) { pick = occ; pickSpot = null; } else { pickSpot = pickSpot === sp.id ? null : sp.id; }
+      draw();
+    });
+    $$('#fx-tray [data-a]').forEach((b) => b.addEventListener('click', () => {
+      const i = +b.dataset.a;
+      if (pickSpot && !spotOf(pickSpot).extra && spotOf(pickSpot).kind !== 'obj') { assigns[i].spot = pickSpot; pickSpot = null; pick = null; dirty = true; return draw(); }
+      pick = pick === i ? null : i; pickSpot = null; draw();
+    }));
+  };
+  setTimeout(() => {
+    draw();
+    $('#fx-x')?.addEventListener('click', () => { pick = null; pickSpot = null; draw(); });
+    $('#fx-off')?.addEventListener('click', () => { if (pick != null) { assigns[pick].spot = null; pick = null; dirty = true; draw(); } });
+    $('#fx-who')?.addEventListener('click', async () => {
+      const sp = spotOf(pickSpot); if (!sp) return;
+      const v = await formDialog({ title: `${sp.label}：這首誰打？`, submit: '儲存', fields: [{ name: 'n', label: '名字（空白＝這首沒人打）', value: extraNames[sp.id] || '' }] });
+      if (!v) return;
+      if (v.n.trim()) extraNames[sp.id] = v.n.trim(); else delete extraNames[sp.id];
+      dirty = true; draw();
+    });
+    $('#fx-auto')?.addEventListener('click', () => { autoFill(assigns, layout.spots, pts); dirty = true; draw(); toast('已把還沒排的人放進空位'); });
+    $('#fx-save')?.addEventListener('click', async () => {
+      // 存的時候不帶「這個位置畫什麼樂器」（那是擺設的事），之後取消固定擺設也不會怪
+      const seats = toSeats(layout, assigns, extraNames).seats.map((q) => { if (String(q.k).startsWith('x:')) return q; const { shape, label, ...r } = q; return r; });
+      const stage = { ...(saved?.stage || {}), preset: st.preset, w: st.w, d: st.d, fixed: folder.id, extraNames };
+      const r = await sb.from('seating_charts').upsert({ piece_id: id, stage, seats });
+      if (r.error) return toast('儲存失敗：' + r.error.message, 'bad');
+      dirty = false; saved = { ...(saved || {}), stage, seats }; draw(); toast('座位表已儲存', 'ok');
+    });
+    $('#fx-print')?.addEventListener('click', () => window.print());
+    $('#fx-link')?.addEventListener('click', async () => {
+      const url = location.href.split('#')[0] + `#/pieces/${id}/seating`;
+      try { await navigator.clipboard.writeText(url); toast('已複製連結', 'ok'); } catch { window.prompt('複製這個連結：', url); }
+    });
+    $$('[data-goto]').forEach((a) => a.addEventListener('click', (e) => {
+      if (dirty && canEdit && !a.dataset.armed) { e.preventDefault(); a.dataset.armed = 1; toast('這首還沒儲存，再按一次直接換（不儲存）', 'bad'); }
+    }));
+  });
+  const nav = `<div class="seat-nav no-print">${prev ? `<a class="btn sm ghost" data-goto href="#/pieces/${prev.id}/seating">← ${esc(prev.title)}</a>` : '<span></span>'}
+      <span class="small muted">📁 ${esc(folder.name)}・${ENS[ens]}・第 ${at + 1}／${order.length} 首</span>
+      ${next ? `<a class="btn sm ghost" data-goto href="#/pieces/${next.id}/seating">${esc(next.title)} →</a>` : '<span></span>'}</div>`;
+  return `<a class="back no-print" href="#/pieces/${id}">← ${esc(pc.title)}</a>${nav}
+    <div class="page-head"><div><h1>座位表</h1><div class="sub">${esc(pc.title)}・整場固定擺設（椅子、樂器不動，只排人）<span id="fx-state" class="chip"></span></div></div>
+      <div class="actions no-print">${canEdit ? `<a class="btn ghost" href="#/folder/${folder.id}/layout/${ens}">編輯舞台擺設</a><button class="btn ghost" id="fx-auto">自動排進空位</button>` : ''}<button class="btn ghost" id="fx-link">複製連結</button><button class="btn" id="fx-print">列印</button>${canEdit ? '<button class="btn pri" id="fx-save">儲存</button>' : ''}</div></div>
+    ${canEdit ? '<p class="small muted fx-hint no-print">換位置：<b>點一個人，再點要去的位置</b>（空椅子或樂器）；點到別人的位置就是兩人交換。椅子、打擊樂器整場都在同樣的地方，要改擺設請按「編輯舞台擺設」。</p>' : ''}
+    <div id="fx-bar" class="fx-bar no-print" hidden><b id="fx-what"></b><button class="btn sm ghost" id="fx-off">移到「還沒排位置」</button><button class="btn sm ghost" id="fx-who">填誰打</button><button class="btn sm ghost" id="fx-x">取消</button></div>
+    <div id="fx-box" class="seat-box"></div>
+    <div class="no-print"><h3 class="small" id="fx-untitle" style="margin:10px 0 0"></h3><div id="fx-tray" class="fx-tray"></div></div>`;
+}
+
+// ---------- 編輯舞台擺設（只有椅子和樂器，沒有人） ----------
+route('/folder/:fid/layout/:ens', async ({ fid, ens }) => {
+  const p = state.p;
+  if (!p.seatEdit) return empty('只有幹部、組長、指導老師可以編輯舞台擺設');
+  const [{ data: folder }, { data: items }, { data: allP }] = await Promise.all([
+    sb.from('piece_folders').select('id,name,layouts').eq('id', fid).maybeSingle(),
+    sb.from('piece_folder_items').select('piece_id').eq('folder_id', fid),
+    sb.from('pieces').select('id,title,ensemble').eq('archived', false),
+  ]);
+  if (!folder) return empty('找不到這個資料夾', '', '<a class="btn" href="#/pieces">回曲目</a>');
+  const ids = new Set((items || []).map((x) => x.piece_id));
+  const mine = (allP || []).filter((x) => ids.has(x.id) && (x.ensemble || 'tutti') === ens).sort(byTitle);
+  let layout = folder.layouts?.[ens] ? JSON.parse(JSON.stringify(folder.layouts[ens])) : null;
+  let sel = null, dirty = false;
+  const st = () => ({ preset: 'hall', ...STAGES.hall, ...(layout?.stage || {}) });
+  const back = mine[0] ? `#/pieces/${mine[0].id}/seating` : '#/pieces';
+
+  // 從某一首產生（或重新產生）擺設
+  const generate = async (pid) => {
+    const [{ data: ch }, { data: pp }, { data: asg }] = await Promise.all([
+      sb.from('seating_charts').select('*').eq('piece_id', pid).maybeSingle(),
+      sb.from('piece_parts').select('*').eq('piece_id', pid),
+      sb.from('part_assignments').select('*'),
+    ]);
+    if (!ch?.seats?.length) return toast('這首還沒有存過座位表，請先在那首排好、按儲存', 'bad');
+    const r = layoutFromSeats(ch.seats, pp || [], { preset: 'hall', ...STAGES.hall, ...(ch.stage || {}) });
+    const sv = await sb.rpc('save_folder_layout', { fid, ens, layout: r.layout });
+    if (sv.error) return toast('儲存失敗：' + sv.error.message, 'bad');
+    // 產生擺設的那首：人直接坐在原本的位置
+    const seats = r.assigns.map((a) => { const sp = r.layout.spots.find((x) => x.id === a.spot); return { k: a.k, part: a.part, spot: a.spot, x: sp.x, y: sp.y, ...(typeof sp.rot === 'number' ? { rot: sp.rot } : {}) }; });
+    await sb.from('seating_charts').upsert({ piece_id: pid, stage: { ...(ch.stage || {}), fixed: fid }, seats });
+    toast(`已用這首建立「${folder.name}」${ENS[ens]}的舞台擺設`, 'ok');
+    try { sessionStorage.setItem('seatFolder', fid); } catch { }
+    location.hash = `#/pieces/${pid}/seating`;
+  };
+  const pickSource = () => `<div class="card"><h2>用哪一首的座位表當整場的擺設？</h2>
+      <p class="small muted">選一首已經排好的座位表，網站會把裡面的椅子、打擊樂器、打擊桌、手動加的樂器變成「${esc(folder.name)}」${ENS[ens]}整場固定的擺設。其他首只要排誰坐哪裡。</p>
+      <div class="fx-tray">${mine.map((x) => `<button data-gen="${x.id}">${esc(x.title)}</button>`).join('') || `<span class="muted">這個資料夾還沒有${ENS[ens]}的曲目</span>`}</div></div>`;
+
+  if (!layout) {
+    setTimeout(() => $$('[data-gen]').forEach((b) => b.addEventListener('click', () => generate(b.dataset.gen))));
+    return `<a class="back" href="${back}">← 座位表</a><div class="page-head"><div><h1>舞台擺設</h1><div class="sub">${esc(folder.name)}・${ENS[ens]}</div></div></div>${pickSource()}`;
+  }
+
+  const spotSeats = () => {
+    const seats = [], empties = [];
+    for (const sp of layout.spots) {
+      if (sp.kind === 'chair') empties.push({ spot: sp.id, x: sp.x, y: sp.y, label: sp.label, section: sp.section, noStand: sp.noStand, mark: '椅', ...(typeof sp.rot === 'number' ? { rot: sp.rot } : {}) });
+      else seats.push({ k: 'x:' + sp.id, part: null, inst: sp.label, shape: sp.shape, x: sp.x, y: sp.y, noPerson: true, spot: sp.id, ...(typeof sp.rot === 'number' ? { rot: sp.rot } : {}), ...(sp.onTable ? { onTable: `x:${sp.onTable}|null` } : {}) });
+    }
+    return { seats, empties };
+  };
+  const draw = () => {
+    const { seats, empties } = spotSeats();
+    const selI = seats.findIndex((s) => s.spot === sel);
+    $('#ly-box').innerHTML = seatSvg({ stage: st(), seats, parts: [], ringers: [], sel: selI, empties, selSpot: sel });
+    const sp = layout.spots.find((x) => x.id === sel), bar = $('#ly-bar');
+    bar.hidden = !sp;
+    if (sp) { $('#ly-what').textContent = `${sp.kind === 'chair' ? '椅子' : sp.kind === 'obj' ? '桌子' : '樂器'}：${sp.label || ''}`; $('#ly-stand').textContent = sp.noStand ? '加回譜架' : '刪除譜架'; }
+    $('#ly-state').textContent = dirty ? '尚未儲存' : '已儲存';
+    $('#ly-n').textContent = `椅子 ${layout.spots.filter((x) => x.kind === 'chair').length} 張・樂器 ${layout.spots.filter((x) => x.kind === 'inst').length} 樣`;
+    bindDrag();
+  };
+  // 長按約 0.35 秒再拖；點一下是選取
+  const bindDrag = () => {
+    const svg = $('#ly-box svg');
+    svg.addEventListener('pointerdown', (e) => {
+      const q0 = svgPoint(svg, e), sp = nearestSpot(layout.spots, q0.x, st().d - q0.y, []);
+      if (!sp) { sel = null; return draw(); }
+      if (e.pointerType === 'mouse') e.preventDefault();
+      const ox = sp.x - q0.x, oy = sp.y - (st().d - q0.y), sx0 = e.clientX, sy0 = e.clientY;
+      let armed = false, gone = false;
+      const timer = setTimeout(() => { if (!gone) { armed = true; try { svg.setPointerCapture(e.pointerId); } catch { } $$(`#ly-box [data-spot="${sp.id}"]`).forEach((g) => g.classList.add('dragging', 'on')); navigator.vibrate?.(15); } }, 350);
+      const move = (ev) => {
+        if (!armed) { if (Math.hypot(ev.clientX - sx0, ev.clientY - sy0) > 8) off(); return; }
+        const q = svgPoint(svg, ev), S = st();
+        sp.x = Math.round(Math.max(-S.w / 2 - 1, Math.min(S.w / 2 + 1, q.x + ox)) * 20) / 20;
+        sp.y = Math.round(Math.max(-0.5, Math.min(S.d + 1, S.d - q.y + oy)) * 20) / 20;
+        dirty = true;
+        $$(`#ly-box [data-spot="${sp.id}"]`).forEach((g) => g.setAttribute('transform', `translate(${sp.x} ${S.d - sp.y})`));
+      };
+      const off = () => { gone = true; clearTimeout(timer); svg.removeEventListener('pointermove', move); svg.removeEventListener('pointerup', up); svg.removeEventListener('pointercancel', off); };
+      const up = (ev) => { const tap = !armed && Math.hypot(ev.clientX - sx0, ev.clientY - sy0) <= 8; const was = armed; off(); if (tap) { sel = sel === sp.id ? null : sp.id; draw(); } else if (was) { sel = sp.id; draw(); } };
+      svg.addEventListener('pointermove', move); svg.addEventListener('pointerup', up); svg.addEventListener('pointercancel', off);
+    });
+    svg.addEventListener('touchmove', (e) => { if (e.cancelable && svg.querySelector('.dragging')) e.preventDefault(); }, { passive: false });
+  };
+  const selSpot = () => layout.spots.find((x) => x.id === sel);
+  const rotate = (deg) => { const sp = selSpot(); if (!sp) return; const cur = typeof sp.rot === 'number' ? sp.rot : standAngle(sp, { x: 0, y: -0.1 }); if (deg == null) delete sp.rot; else sp.rot = (((cur + deg) % 360) + 360) % 360; dirty = true; draw(); };
+  const addSpot = async (kind) => {
+    const v = await formDialog({ title: kind === 'chair' ? '新增椅子' : '新增樂器', submit: '加進擺設', fields: kind === 'chair'
+      ? [{ name: 'label', label: '聲部（例：二胡1、中阮）', value: '' }, { name: 'section', label: '組別', type: 'select', value: '拉弦', options: SECTIONS.map((x) => [x, x]) }]
+      : [{ name: 'label', label: '樂器名稱（例：定音鼓、打擊桌、鍵盤）', required: true, value: '' }, { name: 'extra', label: '每首自己填誰打', type: 'toggle', text: '不是編制裡的聲部（例：打擊桌、鍵盤、外聘的樂器）', value: false }] });
+    if (!v) return;
+    const S = st();
+    layout.spots.push({ id: rid(), kind: kind === 'chair' ? 'chair' : /桌/.test(v.label) ? 'obj' : 'inst', label: v.label, section: kind === 'chair' ? v.section : '打擊', x: 0, y: S.d / 2, ...(kind !== 'chair' && v.extra ? { extra: true } : {}) });
+    sel = layout.spots[layout.spots.length - 1].id; dirty = true; draw();
+  };
+  setTimeout(() => {
+    draw();
+    $('#ly-chair').addEventListener('click', () => addSpot('chair'));
+    $('#ly-inst').addEventListener('click', () => addSpot('inst'));
+    $('#ly-l').addEventListener('click', () => rotate(-15));
+    $('#ly-r').addEventListener('click', () => rotate(15));
+    $('#ly-c').addEventListener('click', () => rotate(null));
+    $('#ly-x').addEventListener('click', () => { sel = null; draw(); });
+    $('#ly-stand').addEventListener('click', () => { const sp = selSpot(); if (!sp) return; if (sp.noStand) delete sp.noStand; else sp.noStand = true; dirty = true; draw(); });
+    $('#ly-name').addEventListener('click', async () => {
+      const sp = selSpot(); if (!sp) return;
+      const v = await formDialog({ title: '改名稱', submit: '儲存', fields: [{ name: 'label', label: sp.kind === 'chair' ? '聲部' : '樂器名稱', value: sp.label || '' }] });
+      if (!v) return; sp.label = v.label; dirty = true; draw();
+    });
+    $('#ly-del').addEventListener('click', (e) => {
+      const b = e.currentTarget, sp = selSpot(); if (!sp) return;
+      if (!b.dataset.armed) { b.dataset.armed = 1; b.textContent = '確定刪除？'; return; }
+      delete b.dataset.armed; b.textContent = '刪除';
+      layout.spots = layout.spots.filter((x) => x.id !== sp.id).map((x) => { const y = { ...x }; if (y.pair === sp.id) delete y.pair; if (y.onTable === sp.id) delete y.onTable; return y; });
+      sel = null; dirty = true; draw();
+    });
+    $('#ly-save').addEventListener('click', async () => {
+      const r = await sb.rpc('save_folder_layout', { fid, ens, layout });
+      if (r.error) return toast('儲存失敗：' + r.error.message, 'bad');
+      dirty = false; draw(); toast('舞台擺設已儲存，資料夾裡每一首都會用這個擺設', 'ok');
+    });
+    $('#ly-regen').addEventListener('click', () => { $('#ly-src').hidden = !$('#ly-src').hidden; });
+    $$('[data-gen]').forEach((b) => b.addEventListener('click', (e) => {
+      if (!b.dataset.armed) { b.dataset.armed = 1; b.textContent = '確定？會蓋掉現在的擺設'; return; }
+      generate(b.dataset.gen);
+    }));
+    $('#ly-off')?.addEventListener('click', async (e) => {
+      const b = e.currentTarget;
+      if (!b.dataset.armed) { b.dataset.armed = 1; b.textContent = '確定不用整場固定擺設？'; return; }
+      const r = await sb.rpc('save_folder_layout', { fid, ens, layout: null });
+      if (r.error) return toast('失敗：' + r.error.message, 'bad');
+      toast('已取消整場固定擺設，各首回到自己排的座位表', 'ok'); location.hash = back;
+    });
+  });
+  return `<a class="back no-print" href="${back}">← 座位表</a>
+    <div class="page-head"><div><h1>舞台擺設</h1><div class="sub">${esc(folder.name)}・${ENS[ens]}・<span id="ly-n"></span><span id="ly-state" class="chip"></span></div></div>
+      <div class="actions"><button class="btn ghost" id="ly-chair">＋ 椅子</button><button class="btn ghost" id="ly-inst">＋ 樂器</button><button class="btn ghost" id="ly-regen">用某一首重新產生</button><button class="btn pri" id="ly-save">儲存</button></div></div>
+    <p class="small muted fx-hint">這裡只擺椅子和樂器，整場演出（資料夾裡每一首${ENS[ens]}）都用這個擺設。<b>長按</b>椅子或樂器半秒再拖；點一下選取，可以轉方向、改名稱、刪除。</p>
+    <div id="ly-src" class="card" hidden>${pickSource()}<button class="btn sm ghost danger" id="ly-off">不用整場固定擺設</button></div>
+    <div id="ly-bar" class="fx-bar" hidden><b id="ly-what"></b><button class="btn sm" id="ly-l">⟲ 左轉</button><button class="btn sm" id="ly-r">右轉 ⟳</button><button class="btn sm ghost" id="ly-c">朝指揮</button><button class="btn sm ghost" id="ly-name">改名稱</button><button class="btn sm ghost" id="ly-stand">刪除譜架</button><button class="btn sm ghost danger" id="ly-del">刪除</button><button class="btn sm ghost" id="ly-x">完成</button></div>
+    <div id="ly-box" class="seat-box"></div>`;
+});
