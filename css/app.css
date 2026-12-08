@@ -757,7 +757,7 @@ input[type="date"]::-webkit-date-and-time-value, input[type="time"]::-webkit-dat
 .perc-share[hidden] { display: none; }
 .perc-list { display: flex; flex-wrap: wrap; gap: 6px 16px; }
 .perc-list label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
-.seat-svg .seat-u.ghost { opacity: 0.5; pointer-events: none; } .seat-svg .seat-u.ghost .ins { stroke-dasharray: 0.08 0.06; }
+.seat-svg .seat-u.ghost { opacity: 0.6; pointer-events: none; }
 .btn.danger-t { color: var(--bad); }
 .seat-svg .stand.shared line { stroke-width: 0.09; }
 .seat-svg .solo-mk { fill: color-mix(in srgb, var(--c) 16%, var(--surface)); stroke: var(--c); stroke-width: 0.035; }
