@@ -462,3 +462,11 @@ test('英文的 bongo、conga 也算打擊', async () => {
   assert.equal(guessSection('bongo'), '打擊');
   assert.ok(isStageExtra({ k: 'x:1', inst: 'bongo', name: '品臻' }));
 });
+
+test('「空位」只是這首的標記，打擊位置一樣時不搬；之前搬過去的也拿掉', async () => {
+  const { syncStageExtras } = await import('../js/logic.js');
+  const src = [{ k: 'x:S', part: null, inst: '空位', noPerson: true, x: 1, y: 1 }, { k: 'x:B', part: null, inst: 'bongo', x: 2, y: 2 }];
+  const r = syncStageExtras([{ k: 'x:S', part: null, inst: '空位', x: 1, y: 1 }, { k: 'x:MINE', part: null, inst: '空位', noPerson: true, x: 5, y: 5 }], src);
+  assert.deepEqual(r.seats.map((q) => q.k).sort(), ['x:B', 'x:MINE']);
+  assert.ok(r.changed);
+});

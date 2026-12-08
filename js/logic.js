@@ -648,11 +648,15 @@ export function percGhosts(layout, parts) {
   return [...layout].filter(([k]) => !have.has(k)).flatMap(([, list]) => list).filter((g) => !g.onTable);
 }
 
-// 座位表上手動加的樂器（打擊桌、鍵盤、外聘的樂器…，有沒有人都算）：「打擊位置一樣」的曲目整個照搬
-export const isStageExtra = (q) => String(q?.k || '').startsWith('x:');
+// 座位表上手動加的樂器（打擊桌、鍵盤、外聘的樂器…，有沒有人都算）：「打擊位置一樣」的曲目整個照搬；
+// 「空位」「保留」這種只是這首的標記，不搬
+export const isPlaceholder = (q) => /^(空位?|保留位?|預留位?|走道|留空)\d*$/.test(String(q?.inst || '').trim());
+export const isStageExtra = (q) => String(q?.k || '').startsWith('x:') && !isPlaceholder(q);
 // 位置、形狀、方向照來源；誰在打（名字、有沒有人、人的位置）每首自己的；這首原本沒有的樂器先當成「不坐人」
 export function syncStageExtras(dst, src) {
-  const keep = (dst || []).filter((q) => !isStageExtra(q));
+  // 之前從別首搬過來、現在不該搬的（例：空位）也拿掉；這首自己加的空位留著
+  const srcKeys = new Set((src || []).map((q) => q.k));
+  const keep = (dst || []).filter((q) => !isStageExtra(q) && !(isPlaceholder(q) && srcKeys.has(q.k)));
   const mine = new Map((dst || []).filter(isStageExtra).map((q) => [q.k, q]));
   const add = (src || []).filter(isStageExtra).map((q) => {
     const m = mine.get(q.k), t = { ...q };
@@ -662,6 +666,6 @@ export function syncStageExtras(dst, src) {
     return t;
   });
   const next = [...keep, ...add];
-  const changed = JSON.stringify((dst || []).filter(isStageExtra)) !== JSON.stringify(add);
+  const changed = JSON.stringify((dst || []).filter(isStageExtra)) !== JSON.stringify(add) || keep.length + add.length !== (dst || []).length;
   return { seats: next, changed };
 }
