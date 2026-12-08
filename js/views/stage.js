@@ -1,7 +1,7 @@
 // 整場固定的舞台擺設：椅子、打擊樂器、打擊桌……整場演出都不動，每首只排「誰坐哪裡」
 // 擺設記在資料夾上（piece_folders.layouts.tutti／sizhu）；每首的座位表照樣存在 seating_charts，
 // 每個人多記一個 spot（坐哪個位置），x、y 直接用那個位置的座標，所以列印、曲目頁的小座位表都不用改。
-import { sb, state, route, $, $$, esc, toast, empty, formDialog } from '../core.js';
+import { sb, state, route, render, $, $$, esc, toast, empty, formDialog } from '../core.js';
 import { seatSvg, seatLabel, standAngle } from './seating.js';
 import { byTitle, percKey, isPercPart, seatFootprint, instFootprint, guessSection, asgKey, STAGES, SECTIONS, canonInst, conductorAt } from '../logic.js';
 
@@ -171,6 +171,17 @@ export async function fixedSeatingView({ id, pc, folder, ens, order, pts, myAsg,
   };
   setTimeout(() => {
     draw();
+    // 即時同步：別台裝置（手機／電腦）按儲存、或改了舞台擺設，這邊自動更新；自己還有沒存的就先提醒
+    let mySave = 0;
+    if (sb.channel) {
+      const refresh = () => { if (Date.now() - mySave < 2500) return; if (dirty && canEdit) return toast('別台裝置剛改了座位表或舞台擺設，你這邊還沒儲存；重新整理就會看到新的', 'bad'); render(); };
+      const ch = sb.channel('fx-' + id)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'seating_charts', filter: `piece_id=eq.${id}` }, refresh)
+        .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'piece_folders', filter: `id=eq.${folder.id}` }, refresh)
+        .subscribe();
+      const off = () => { sb.removeChannel(ch); document.removeEventListener('routed', off); };
+      document.addEventListener('routed', off);
+    }
     $('#fx-x')?.addEventListener('click', () => { pick = null; pickSpot = null; draw(); });
     $('#fx-off')?.addEventListener('click', () => { if (pick != null) { assigns[pick].spot = null; pick = null; dirty = true; draw(); } });
     $('#fx-who')?.addEventListener('click', async () => {
@@ -185,6 +196,7 @@ export async function fixedSeatingView({ id, pc, folder, ens, order, pts, myAsg,
       // 存的時候不帶「這個位置畫什麼樂器」（那是擺設的事），之後取消固定擺設也不會怪
       const seats = toSeats(layout, assigns, extraNames).seats.map((q) => { if (String(q.k).startsWith('x:')) return q; const { shape, label, ...r } = q; return r; });
       const stage = { ...(saved?.stage || {}), preset: st.preset, w: st.w, d: st.d, fixed: folder.id, extraNames };
+      mySave = Date.now();
       const r = await sb.from('seating_charts').upsert({ piece_id: id, stage, seats });
       if (r.error) return toast('儲存失敗：' + r.error.message, 'bad');
       dirty = false; saved = { ...(saved || {}), stage, seats }; draw(); toast('座位表已儲存', 'ok');

@@ -200,6 +200,23 @@ route('/pieces/:id/seating', async ({ id }) => {
     const ids = new Set((fi || []).map((x) => x.piece_id));
     if (fd && ids.has(id)) { folder = fd; order = live.filter((x) => ids.has(x.id)); }
   }
+  // 不是從資料夾進來（例：手機直接開連結）：這首如果在有整場固定擺設的資料夾裡，也一樣用固定擺設
+  if (!folder || !folder.layouts?.[ens]?.spots?.length) {
+    const { data: its } = await sb.from('piece_folder_items').select('folder_id').eq('piece_id', id);
+    const fids = (its || []).map((x) => x.folder_id);
+    if (fids.length) {
+      const { data: fs } = await sb.from('piece_folders').select('id,name,layouts,archived').in('id', fids);
+      const pref = chart.data?.stage?.fixed;
+      const cand = (fs || []).filter((f) => f.layouts?.[ens]?.spots?.length).sort((a, b) => (b.id === pref) - (a.id === pref) || (a.archived ? 1 : 0) - (b.archived ? 1 : 0))[0];
+      if (cand) {
+        folder = cand;
+        const { data: fi2 } = await sb.from('piece_folder_items').select('piece_id').eq('folder_id', cand.id);
+        const ids2 = new Set((fi2 || []).map((x) => x.piece_id));
+        order = live.filter((x) => ids2.has(x.id));
+        try { sessionStorage.setItem('seatFolder', cand.id); } catch { }
+      }
+    }
+  }
   const at = order.findIndex((x) => x.id === id);
   // 資料夾有「整場固定擺設」：椅子、樂器不動，只排人
   if (folder && folder.layouts?.[ens]?.spots?.length) {
