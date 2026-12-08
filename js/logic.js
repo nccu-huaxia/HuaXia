@@ -222,7 +222,7 @@ const EN_INST = [
   [/\btimp(ani|\.)?/gi, '定音鼓'], [/\bbass\s*drum\b|\bb\.\s*d\.?/gi, '大鼓'], [/\bsnare(\s*drum)?\b|\bs\.\s*d\.?/gi, '小軍鼓'],
   [/\bsus(p(ended)?)?\.?\s*cym(bals?|\.)?/gi, '吊鈸'], [/\b(crash\s*)?cym(bals?|\.)?/gi, '鈸'], [/\btam-?tam\b|\bgong\b/gi, '低鑼'],
   [/\btamb(ourine|\.)?/gi, '鈴鼓'], [/\btri(angle|\.)?(?![a-z])/gi, '三角鐵'], [/\bglock(enspiel|\.)?/gi, '鋼片琴'],
-  [/\bxylo(phone|\.)?/gi, '木琴'], [/\bw(ood)?\.?\s*b(lock|\.)/gi, '木魚'], [/\bperc(ussion|\.)?/gi, '打擊'],
+  [/\bxylo(phone|\.)?/gi, '木琴'], [/\bbongos?\b/gi, '邦哥鼓'], [/\bcongas?\b/gi, '康加鼓'], [/\bcajon\b/gi, '木箱鼓'], [/\bchimes?\b/gi, '管鐘'], [/\bmark\s*tree\b/gi, '風鈴'], [/\bvib(raphone|\.)?\b/gi, '顫音琴'], [/\bmarimba\b/gi, '馬林巴木琴'], [/\bw(ood)?\.?\s*b(lock|\.)/gi, '木魚'], [/\bperc(ussion|\.)?/gi, '打擊'],
 ];
 export const zhInst = (name) => EN_INST.reduce((t, [re, to]) => t.replace(re, to), String(name || ''));
 // 依檔名／聲部名稱猜組別（批次上傳樂譜用）；回傳 '總譜'、組別名稱或 null（猜不到）
@@ -650,9 +650,17 @@ export function percGhosts(layout, parts) {
 
 // 手動加在台上的打擊東西（打擊桌、不坐人的樂器、名稱是打擊的樂器）：「打擊位置一樣」的曲目整個照搬
 export const isStageExtra = (q) => String(q?.k || '').startsWith('x:') && (!!q.noPerson || !!q.shape || guessSection(q.inst) === '打擊');
+// 位置、形狀、方向照來源；誰在打（名字、有沒有人、人的位置）每首自己的；這首原本沒有的樂器先當成「不坐人」
 export function syncStageExtras(dst, src) {
   const keep = (dst || []).filter((q) => !isStageExtra(q));
-  const add = (src || []).filter(isStageExtra).map((q) => ({ ...q }));
+  const mine = new Map((dst || []).filter(isStageExtra).map((q) => [q.k, q]));
+  const add = (src || []).filter(isStageExtra).map((q) => {
+    const m = mine.get(q.k), t = { ...q };
+    delete t.name; delete t.noPerson; delete t.px; delete t.py; delete t.pair; delete t.noStand;
+    if (m) { for (const f of ['name', 'noPerson', 'px', 'py', 'pair', 'noStand']) if (m[f] !== undefined) t[f] = m[f]; }
+    else t.noPerson = true;
+    return t;
+  });
   const next = [...keep, ...add];
   const changed = JSON.stringify((dst || []).filter(isStageExtra)) !== JSON.stringify(add);
   return { seats: next, changed };

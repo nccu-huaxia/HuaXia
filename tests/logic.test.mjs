@@ -436,6 +436,9 @@ test('打擊位置一樣：打擊桌、不坐人的樂器整個照搬；放在�
     { k: 'g:甲', part: 's1', x: 3, y: 5, onTable: 'x:T|null' }];
   const r = syncStageExtras([{ k: 'x:OLD', part: null, inst: '大鼓', noPerson: true, x: 0, y: 0 }, { k: 'u:b', part: 'd2', x: 1, y: 1 }], src);
   assert.deepEqual(r.seats.map((q) => q.k), ['u:b', 'x:T', 'x:W']);   // 舊的台上東西換成新的；鍵盤（不是打擊、有人）不搬
+  assert.equal(r.seats.find((q) => q.k === 'x:W').noPerson, true);   // 這首原本沒有的：先當成沒人打
+  const r2 = syncStageExtras([{ k: 'x:W', part: null, inst: '風鈴', name: '小明', x: 9, y: 9 }], [{ k: 'x:W', part: null, inst: '風鈴', name: '別人', x: 2, y: 6 }]);
+  assert.deepEqual([r2.seats[0].name, r2.seats[0].x], ['小明', 2]);   // 誰打留這首的、位置照來源
   assert.ok(r.changed);
   const parts = [{ id: 's1', name: '三角鐵' }, { id: 'd1', name: '三角鐵' }];
   const lay = percLayout([{ seats: src }], parts);
@@ -451,4 +454,10 @@ test('三角鐵、木魚這些是手拿的小樂器', async () => {
   assert.equal(instFootprint('木魚').kind, 'small');
   assert.equal(instFootprint('風鈴').kind, 'small');
   assert.equal(instFootprint('鈴鼓').kind, 'drum');
+});
+
+test('英文的 bongo、conga 也算打擊', async () => {
+  const { guessSection, isStageExtra } = await import('../js/logic.js');
+  assert.equal(guessSection('bongo'), '打擊');
+  assert.ok(isStageExtra({ k: 'x:1', inst: 'bongo', name: '品臻' }));
 });
