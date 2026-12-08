@@ -79,7 +79,8 @@ function toSeats(layout, assigns, extraNames) {
       const s = { k: 'x:' + sp.id, part: null, inst: sp.label, x: sp.x, y: sp.y, spot: sp.id, ...(sp.shape ? { shape: sp.shape } : {}), ...(typeof sp.rot === 'number' ? { rot: sp.rot } : {}), ...(nm ? { name: nm } : { noPerson: true }), ...(sp.noStand ? { noStand: true } : {}) };
       seats.push(s); seatOfSpot.set(sp.id, s);
     } else if (sp.kind === 'inst') ghosts.push({ name: sp.label, x: sp.x, y: sp.y, spot: sp.id, ...(typeof sp.rot === 'number' ? { rot: sp.rot } : {}) });
-    else empties.push({ spot: sp.id, x: sp.x, y: sp.y, label: sp.label, section: sp.section, noStand: sp.noStand, ...(typeof sp.rot === 'number' ? { rot: sp.rot } : {}) });
+    // 椅子：每首坐的人、拿的樂器都不一樣；這首沒人坐就只是一張空椅子（不寫樂器、不分組顏色）
+    else empties.push({ spot: sp.id, x: sp.x, y: sp.y, label: '', section: '', noStand: sp.noStand, mark: '空', ...(typeof sp.rot === 'number' ? { rot: sp.rot } : {}) });
   }
   // 共用譜架、打擊桌
   for (const sp of spots) {
@@ -139,7 +140,7 @@ export async function fixedSeatingView({ id, pc, folder, ens, order, pts, myAsg,
     } else if (pickSpot) {
       const sp = spotOf(pickSpot);
       bar.hidden = false;
-      $('#fx-what').textContent = sp.kind === 'chair' ? `空位：${sp.label || '椅子'}（點下面「還沒排位置」的人，再點這裡）` : `${sp.label}${extraNames[sp.id] ? `：${extraNames[sp.id]} 打` : ''}`;
+      $('#fx-what').textContent = sp.kind === 'chair' ? '空椅子（點下面「還沒排位置」的人，再點這裡）' : `${sp.label}${extraNames[sp.id] ? `：${extraNames[sp.id]} 打` : ''}`;
       $('#fx-off').hidden = true; $('#fx-who').hidden = !(canEdit && (sp.extra || sp.kind === 'obj'));
     } else bar.hidden = true;
     $('#fx-state').textContent = dirty ? '尚未儲存' : '已儲存';
@@ -256,7 +257,7 @@ route('/folder/:fid/layout/:ens', async ({ fid, ens }) => {
   const spotSeats = () => {
     const seats = [], empties = [];
     for (const sp of layout.spots) {
-      if (sp.kind === 'chair') empties.push({ spot: sp.id, x: sp.x, y: sp.y, label: sp.label, section: sp.section, noStand: sp.noStand, mark: '椅', ...(typeof sp.rot === 'number' ? { rot: sp.rot } : {}) });
+      if (sp.kind === 'chair') empties.push({ spot: sp.id, x: sp.x, y: sp.y, label: '', section: '', noStand: sp.noStand, mark: '椅', ...(typeof sp.rot === 'number' ? { rot: sp.rot } : {}) });
       else seats.push({ k: 'x:' + sp.id, part: null, inst: sp.label, shape: sp.shape, x: sp.x, y: sp.y, noPerson: true, spot: sp.id, ...(typeof sp.rot === 'number' ? { rot: sp.rot } : {}), ...(sp.onTable ? { onTable: `x:${sp.onTable}|null` } : {}) });
     }
     return { seats, empties };
@@ -267,7 +268,7 @@ route('/folder/:fid/layout/:ens', async ({ fid, ens }) => {
     $('#ly-box').innerHTML = seatSvg({ stage: st(), seats, parts: [], ringers: [], sel: selI, empties, selSpot: sel });
     const sp = layout.spots.find((x) => x.id === sel), bar = $('#ly-bar');
     bar.hidden = !sp;
-    if (sp) { $('#ly-what').textContent = `${sp.kind === 'chair' ? '椅子' : sp.kind === 'obj' ? '桌子' : '樂器'}：${sp.label || ''}`; $('#ly-stand').textContent = sp.noStand ? '加回譜架' : '刪除譜架'; }
+    if (sp) { $('#ly-what').textContent = sp.kind === 'chair' ? '椅子' : `${sp.kind === 'obj' ? '桌子' : '樂器'}：${sp.label || ''}`; $('#ly-stand').textContent = sp.noStand ? '加回譜架' : '刪除譜架'; $('#ly-name').hidden = sp.kind === 'chair'; }
     $('#ly-state').textContent = dirty ? '尚未儲存' : '已儲存';
     $('#ly-n').textContent = `椅子 ${layout.spots.filter((x) => x.kind === 'chair').length} 張・樂器 ${layout.spots.filter((x) => x.kind === 'inst').length} 樣`;
     bindDrag();
@@ -299,6 +300,7 @@ route('/folder/:fid/layout/:ens', async ({ fid, ens }) => {
   const selSpot = () => layout.spots.find((x) => x.id === sel);
   const rotate = (deg) => { const sp = selSpot(); if (!sp) return; const cur = typeof sp.rot === 'number' ? sp.rot : standAngle(sp, { x: 0, y: -0.1 }); if (deg == null) delete sp.rot; else sp.rot = (((cur + deg) % 360) + 360) % 360; dirty = true; draw(); };
   const addSpot = async (kind) => {
+    if (kind === 'chair') { const S = st(); layout.spots.push({ id: rid(), kind: 'chair', label: '', section: '', x: 0, y: S.d / 2 }); sel = layout.spots[layout.spots.length - 1].id; dirty = true; draw(); return toast('加了一張椅子在舞台中間，長按拖到要放的地方'); }
     const v = await formDialog({ title: kind === 'chair' ? '新增椅子' : '新增樂器', submit: '加進擺設', fields: kind === 'chair'
       ? [{ name: 'label', label: '聲部（例：二胡1、中阮）', value: '' }, { name: 'section', label: '組別', type: 'select', value: '拉弦', options: SECTIONS.map((x) => [x, x]) }]
       : [{ name: 'label', label: '樂器名稱（例：定音鼓、打擊桌、鍵盤）', required: true, value: '' }, { name: 'extra', label: '每首自己填誰打', type: 'toggle', text: '不是編制裡的聲部（例：打擊桌、鍵盤、外聘的樂器）', value: false }] });
