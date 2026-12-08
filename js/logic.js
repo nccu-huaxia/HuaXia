@@ -614,7 +614,7 @@ export function percLayout(charts, parts) {
     for (const s of c.seats || []) {
       const pt = byId.get(s.part); if (!isPercPart(pt)) continue;
       const k = percKeys(pt.name)[0]; if (!k) continue; if (!mine.has(k)) mine.set(k, []);
-      mine.get(k).push({ x: s.x, y: s.y, ...(typeof s.rot === 'number' ? { rot: s.rot } : {}), name: pt.name });
+      mine.get(k).push({ x: s.x, y: s.y, ...(typeof s.rot === 'number' ? { rot: s.rot } : {}), ...(s.onTable ? { onTable: s.onTable } : {}), name: pt.name });
     }
     for (const [k, v] of mine) if (!out.has(k)) out.set(k, v);
   }
@@ -632,7 +632,8 @@ export function applyPercLayout(seats, parts, layout) {
     const L = list[n], t = { ...s, x: L.x, y: L.y };
     if (typeof s.px !== 'number' && (s.x !== L.x || s.y !== L.y)) { t.px = s.x; t.py = s.y; }  // 樂器搬過去，人留在原本的位置
     if (typeof L.rot === 'number') t.rot = L.rot; else delete t.rot;
-    if (t.x !== s.x || t.y !== s.y || t.rot !== s.rot) changed = true;
+    if (L.onTable) t.onTable = L.onTable; else delete t.onTable;  // 放在打擊桌上的，在別首也放在同一張桌上
+    if (t.x !== s.x || t.y !== s.y || t.rot !== s.rot || t.onTable !== s.onTable) changed = true;
     return t;
   });
   return { seats: next, changed };
@@ -641,5 +642,15 @@ export function applyPercLayout(seats, parts, layout) {
 // 這首沒有、但其他「打擊位置一樣」的曲目有的打擊樂器：還是擺在台上，座位表淡淡地畫出來
 export function percGhosts(layout, parts) {
   const have = new Set(parts.filter(isPercPart).map((p) => percKeys(p.name).find((x) => layout.has(x)) || percKeys(p.name)[0]));
-  return [...layout].filter(([k]) => !have.has(k)).flatMap(([, list]) => list);
+  return [...layout].filter(([k]) => !have.has(k)).flatMap(([, list]) => list).filter((g) => !g.onTable);
+}
+
+// 手動加在台上的打擊東西（打擊桌、不坐人的樂器、名稱是打擊的樂器）：「打擊位置一樣」的曲目整個照搬
+export const isStageExtra = (q) => String(q?.k || '').startsWith('x:') && (!!q.noPerson || !!q.shape || guessSection(q.inst) === '打擊');
+export function syncStageExtras(dst, src) {
+  const keep = (dst || []).filter((q) => !isStageExtra(q));
+  const add = (src || []).filter(isStageExtra).map((q) => ({ ...q }));
+  const next = [...keep, ...add];
+  const changed = JSON.stringify((dst || []).filter(isStageExtra)) !== JSON.stringify(add);
+  return { seats: next, changed };
 }

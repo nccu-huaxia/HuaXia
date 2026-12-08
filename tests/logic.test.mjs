@@ -429,3 +429,17 @@ test('大鑼、小鑼是手拿的小樂器，低鑼才是大樂器', async () =>
   assert.equal(instFootprint('Tam-tam').kind, 'gong');
   assert.equal(instFootprint('云鑼（鋼片琴）').kind, 'glock');
 });
+
+test('打擊位置一樣：打擊桌、不坐人的樂器整個照搬；放在桌上的樂器在別首也放同一張桌', async () => {
+  const { syncStageExtras, percLayout, applyPercLayout, percGhosts } = await import('../js/logic.js');
+  const src = [{ k: 'x:T', part: null, inst: '打擊桌', shape: 'table', noPerson: true, x: 1, y: 6 }, { k: 'x:W', part: null, inst: '風鈴', x: 2, y: 6 }, { k: 'x:K', part: null, inst: '鍵盤', name: '外聘', x: 0, y: 2 },
+    { k: 'g:甲', part: 's1', x: 3, y: 5, onTable: 'x:T|null' }];
+  const r = syncStageExtras([{ k: 'x:OLD', part: null, inst: '大鼓', noPerson: true, x: 0, y: 0 }, { k: 'u:b', part: 'd2', x: 1, y: 1 }], src);
+  assert.deepEqual(r.seats.map((q) => q.k), ['u:b', 'x:T', 'x:W']);   // 舊的台上東西換成新的；鍵盤（不是打擊、有人）不搬
+  assert.ok(r.changed);
+  const parts = [{ id: 's1', name: '三角鐵' }, { id: 'd1', name: '三角鐵' }];
+  const lay = percLayout([{ seats: src }], parts);
+  const a = applyPercLayout([{ k: 'g:乙', part: 'd1', x: 0, y: 0 }], parts, lay);
+  assert.equal(a.seats[0].onTable, 'x:T|null');
+  assert.deepEqual(percGhosts(lay, []), []);   // 桌上的不畫淡色
+});

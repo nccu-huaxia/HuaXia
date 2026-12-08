@@ -1,6 +1,6 @@
 // 座位表：依編制自動排位，拖曳微調；可以手動加樂器（打名字）；大團／絲竹可以一首一首往下排；幹部與組長可以儲存
 import { sb, state, route, go, esc, run, toast, empty, nameOf, formDialog, $, $$ } from '../core.js';
-import { byTitle, asgKey, copySeats, percLayout, applyPercLayout, percGhosts, stageShape, onStage, instFootprint, seatFootprint, INST_SHAPES, percLead, isPercPart, STAGES, SEAT_STYLES, SECTIONS, autoSeat, reconcileSeats, conductorAt, guessSection, STAND_AHEAD } from '../logic.js';
+import { byTitle, asgKey, copySeats, percLayout, applyPercLayout, percGhosts, syncStageExtras, stageShape, onStage, instFootprint, seatFootprint, INST_SHAPES, percLead, isPercPart, STAGES, SEAT_STYLES, SECTIONS, autoSeat, reconcileSeats, conductorAt, guessSection, STAND_AHEAD } from '../logic.js';
 
 export const ENSEMBLE = { tutti: '大團', sizhu: '絲竹' };
 const isExtra = (s) => String(s.k).startsWith('x:');
@@ -253,6 +253,9 @@ route('/pieces/:id/seating', async ({ id }) => {
     if (percShare) {
       const r = applyPercLayout(seats, pts, percLayout(sharedCharts(T), T.parts));
       if (r.changed) { seats = r.seats; dirty = true; percSynced = true; }
+      // 打擊桌、不坐人的樂器：照最新儲存的那首搬過來
+      const newest = sharedCharts(T).sort((a, b) => String(b.updated_at || '').localeCompare(String(a.updated_at || '')))[0];
+      if (newest && newest.piece_id !== id) { const e = syncStageExtras(seats, newest.seats); if (e.changed) { seats = e.seats; dirty = true; percSynced = true; } }
     }
   }
   const extras = () => seats.filter(isExtra);
@@ -552,8 +555,9 @@ route('/pieces/:id/seating', async ({ id }) => {
         for (const c of sharedCharts(T)) {
           if (c.piece_id === id) continue;
           const r = applyPercLayout(c.seats || [], T.parts.filter((x) => x.piece_id === c.piece_id), lay);
-          if (!r.changed) continue;
-          const u = await sb.from('seating_charts').update({ seats: r.seats }).eq('piece_id', c.piece_id);
+          const e = syncStageExtras(r.seats, seats);
+          if (!r.changed && !e.changed) continue;
+          const u = await sb.from('seating_charts').update({ seats: e.seats }).eq('piece_id', c.piece_id);
           if (u.error) return toast('打擊位置同步失敗：' + u.error.message, 'bad');
           n++;
         }
@@ -579,7 +583,7 @@ route('/pieces/:id/seating', async ({ id }) => {
           const xp = T.parts.filter((q) => q.piece_id === x.id);
           const st2 = { preset: st.preset, style: st.style, w: st.w, d: st.d, ...(c?.stage || {}), percShare: on };
           let ss = c?.seats || autoSeat(xp, (allAsg || []).filter((a) => xp.some((q) => q.id === a.part_id)), st2);
-          if (on) ss = applyPercLayout(ss, xp, lay).seats;
+          if (on) ss = syncStageExtras(applyPercLayout(ss, xp, lay).seats, seats).seats;
           const u = await sb.from('seating_charts').upsert({ piece_id: x.id, stage: st2, seats: ss });
           if (u.error) { toast('套用失敗：' + u.error.message, 'bad'); return; }
           if (on) n++;
