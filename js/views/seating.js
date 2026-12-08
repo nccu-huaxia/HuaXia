@@ -236,7 +236,9 @@ route('/pieces/:id/seating', async ({ id }) => {
   };
   placeMissing();
   // 打擊位置共用：勾選的幾首（同一團）打擊樂器放在同一個位置（跟著樂器、不跟著人）；勾選記在各首座位表的 stage.percShare
-  let percSynced = false, percShare = !!saved?.stage?.percShare;
+  let percSynced = false, percShare = !!saved?.stage?.percShare, percLock = !!saved?.stage?.percLock;
+  // 鎖定時拖不動的東西：打擊樂器本身（人還是可以拖）、手動加的不坐人樂器、打擊桌
+  const isLockedObj = (q, role) => percLock && (role === 'inst' || (String(q.k).startsWith('x:') && !!q.noPerson));
   const tuttiIds = shareList.map((x) => x.id);
   // 平常的同步（儲存、打開、重排、淡色樂器）只在同一團裡：拉絲竹的打擊樂器，大團不會跟著動；跨團只在按「套用」時複製一次
   const ensOf = new Map(shareList.map((x) => [x.id, x.ensemble || 'tutti']));
@@ -273,7 +275,8 @@ route('/pieces/:id/seating', async ({ id }) => {
     missing = []; sel = -1; dirty = true; draw();
   };
   const c0 = conductorAt();
-  const rotate = (i, deg) => { const s = seats[i]; const a = deg == null ? null : (((standAngle(s, c0) + deg) % 360) + 360) % 360; if (a == null) delete s.rot; else s.rot = a; dirty = true; draw(); };
+  const rotate = (i, deg) => {
+    if (isLockedObj(seats[i], isPercPart(pts.find((p) => p.id === seats[i].part)) ? 'inst' : 'all')) return toast('樂器位置鎖定中，不能轉方向'); const s = seats[i]; const a = deg == null ? null : (((standAngle(s, c0) + deg) % 360) + 360) % 360; if (a == null) delete s.rot; else s.rot = a; dirty = true; draw(); };
   // 手動新增或修改樂器（不在編制裡的人、借來的樂器等）
   const editExtra = async (i = null) => {
     const cur = i == null ? null : seats[i];
@@ -370,6 +373,7 @@ route('/pieces/:id/seating', async ({ id }) => {
       const q0 = toSvg(e), x0 = q0.x, y0 = st.d - q0.y;
       const rotEl = e.target.closest?.('.rot');
       // 選取中的那個人：拖他的譜架（短線）轉方向，每 5 度一格
+      if (rotEl && sel >= 0 && isLockedObj(seats[sel], isPercPart(pts.find((p) => p.id === seats[sel].part)) ? 'inst' : 'all')) { e.preventDefault(); return toast('樂器位置鎖定中，不能轉方向'); }
       if (rotEl && sel >= 0) {
         e.preventDefault(); svg.setPointerCapture(e.pointerId);
         const i = sel, h = rotEl.closest('.stand');
@@ -384,6 +388,7 @@ route('/pieces/:id/seating', async ({ id }) => {
       }
       const [i, role] = pick(x0, y0);
       if (i < 0) return;  // 按到空白處：讓手機可以捲動
+      const locked = isLockedObj(seats[i], role);
       // 打擊的樂器第一次被單獨移動前，先把人的位置記下來，人才不會跟著樂器跑
       if (role === 'inst' && ldNow[i] < 0 && !seats[i].noPerson && typeof seats[i].px !== 'number') seats[i] = { ...seats[i], px: seats[i].x, py: seats[i].y };
       // 防呆：要「長按」一下才能拖（約 0.35 秒，圓圈變色、手機會震一下）；直接滑過去只會捲動畫面，點一下是選取
@@ -396,6 +401,7 @@ route('/pieces/:id/seating', async ({ id }) => {
       mates.forEach((m) => m.classList.add('hold'));
       const timer = setTimeout(() => {
         if (gone) return;
+        if (locked) { toast('樂器位置鎖定中，只能拖人（要改請到「打擊」取消鎖定再套用）'); return; }
         armed = true; dragging = true;
         try { svg.setPointerCapture(e.pointerId); } catch { }
         mates.forEach((m) => { m.classList.remove('hold'); m.classList.add('on'); });
@@ -543,7 +549,7 @@ route('/pieces/:id/seating', async ({ id }) => {
     $('#seat-save')?.addEventListener('click', async () => {
       const fixed = [...filt].filter((x) => SECTIONS.includes(x));
       const nextDone = new Set([...done, ...fixed]);
-      const stage = { preset: st.preset, style: st.style, w: st.w, d: st.d, done: SECTIONS.filter((x) => nextDone.has(x)), percShare };
+      const stage = { preset: st.preset, style: st.style, w: st.w, d: st.d, done: SECTIONS.filter((x) => nextDone.has(x)), percShare, percLock };
       const msg = fixed.length ? `已儲存，${fixed.join('、')}固定在座位表上了` : '座位表已儲存';
       savingNow = true;
       const ok = await run(async () => { const r = await sb.from('seating_charts').upsert({ piece_id: id, stage, seats }).select('updated_at').single(); if (r.data) myVer = r.data.updated_at; return r; }, msg);
@@ -569,11 +575,13 @@ route('/pieces/:id/seating', async ({ id }) => {
     // 打擊位置共用：勾選的曲目（目前狀態從各首座位表讀）
     const syncChecks = () => $$('#perc-share input[value]').forEach((c) => { c.checked = percShare && !!Tcache.charts.find((x) => x.piece_id === c.value)?.stage?.percShare; });
     syncChecks();
+    $('#perc-folder')?.addEventListener('click', () => $$('#perc-share input[value]').forEach((c) => { c.checked = order.some((x) => x.id === c.value); }));
     $('#perc-apply')?.addEventListener('click', async (e) => {
       const btn = e.currentTarget; btn.disabled = true;
       try {
         const want = new Set($$('#perc-share input[value]:checked').map((c) => c.value));
         percShare = want.size > 0;  // 有勾其他首，這首就一定在裡面（用這首的位置）
+        percLock = !!$('#perc-lock')?.checked;
         const lay = percLayout([{ seats, updated_at: '9999' }], pts);
         const [{ data: allAsg }, T] = await Promise.all([sb.from('part_assignments').select('*'), loadTutti()]);
         let n = 0;
@@ -583,7 +591,7 @@ route('/pieces/:id/seating', async ({ id }) => {
           if (!c && !on) continue;
           if (c && !!c.stage?.percShare === on && !on) continue;
           const xp = T.parts.filter((q) => q.piece_id === x.id);
-          const st2 = { preset: st.preset, style: st.style, w: st.w, d: st.d, ...(c?.stage || {}), percShare: on };
+          const st2 = { preset: st.preset, style: st.style, w: st.w, d: st.d, ...(c?.stage || {}), percShare: on, percLock: on ? percLock : !!c?.stage?.percLock };
           let ss = c?.seats || autoSeat(xp, (allAsg || []).filter((a) => xp.some((q) => q.id === a.part_id)), st2);
           if (on) ss = syncStageExtras(applyPercLayout(ss, xp, lay).seats, seats).seats;
           const u = await sb.from('seating_charts').upsert({ piece_id: x.id, stage: st2, seats: ss });
@@ -591,7 +599,7 @@ route('/pieces/:id/seating', async ({ id }) => {
           if (on) n++;
         }
         // 這首也存起來（記住有沒有勾）
-        const stage = { preset: st.preset, style: st.style, w: st.w, d: st.d, done: SECTIONS.filter((x) => done.has(x)), percShare };
+        const stage = { preset: st.preset, style: st.style, w: st.w, d: st.d, done: SECTIONS.filter((x) => done.has(x)), percShare, percLock };
         savingNow = true;
         const r = await sb.from('seating_charts').upsert({ piece_id: id, stage, seats }).select('updated_at').single();
         setTimeout(() => { savingNow = false; }, 1500);
@@ -675,6 +683,8 @@ route('/pieces/:id/seating', async ({ id }) => {
     ${canEdit ? '<p class="small muted no-print seat-filt-hint">一次點一個或幾個聲部來排，其他聲部會先藏起來；排好按「儲存」，這些聲部就會固定、淡淡地一直顯示，方便排下一個聲部。</p>' : ''}
     <div id="perc-share" class="perc-share no-print" hidden><b>🥁 打擊位置一樣的曲目</b><span class="small muted">勾選的曲目，打擊樂器會放在同一個位置（跟著樂器、不跟著人，誰打都一樣）。按「套用」會用<b>這首</b>現在的打擊位置。之後同一團的曲目會一直保持一樣；另一團（大團／絲竹）只在按「套用」時複製一次，之後各改各的。</span>
       <div class="perc-list">${shareList.map((x) => x.id === id ? `<label class="self"><input type="checkbox" checked disabled> ${esc(x.title)}（這首，一定包含）</label>` : `<label><input type="checkbox" value="${x.id}"> ${esc(x.title)}${(x.ensemble || 'tutti') !== ens ? `<span class="muted small">（${ENSEMBLE[x.ensemble || 'tutti']}）</span>` : ''}</label>`).join('')}</div>
+      ${folder ? `<button class="btn sm ghost" id="perc-folder">勾選「${esc(folder.name)}」的全部曲目</button>` : ''}
+      <label class="check"><input type="checkbox" id="perc-lock" ${percLock ? 'checked' : ''}><span>鎖定樂器位置：打擊樂器、譜架、打擊桌、不坐人的樂器拖不動，只能拖人</span></label>
       <button class="btn sm pri" id="perc-apply">套用</button></div>
     <div class="seat-legend">${legend}<span class="seat-zoom no-print"><button class="btn sm ghost" data-zoom="-">－ 縮小</button><button class="btn sm ghost" data-zoom="+">＋ 放大</button></span></div>
     <div id="seat-remote" class="seat-remote no-print" hidden>別人剛儲存了新的座位表，你這邊的調整還沒存。
