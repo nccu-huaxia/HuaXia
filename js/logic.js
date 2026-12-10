@@ -405,7 +405,7 @@ export function instFootprint(name) {
   if (/揚琴|洋琴/.test(n)) return { kind: 'yangqin', w: 1.2, d: 0.5 };
   if (/定音鼓/.test(n)) return { kind: 'timpani', w: 2.4, d: 1.3 };
   if (/排鼓/.test(n)) return { kind: 'paigu', w: 1.2, d: 0.6 };
-  if (/大鼓|堂鼓/.test(n)) return { kind: 'drum', w: 0.9, d: 0.9 };
+  if (/大軍?鼓|堂鼓|象腳鼓/.test(n)) return { kind: 'drum', w: 0.9, d: 0.9 };
   // 雲鑼（一個架子掛十面小鑼）和鋼片琴（一排金屬片）形狀不同；名稱有鋼片琴（例：「云鑼（鋼片琴）」＝用鋼片琴代打）就畫鋼片琴
   if (/鋼片|鐘琴|鐵琴/.test(n)) return { kind: 'glock', w: 0.9, d: 0.45 };
   if (/[雲云]鑼/.test(n)) return { kind: 'yunluo', w: 0.7, d: 0.5 };

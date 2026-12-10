@@ -40,6 +40,32 @@ export function layoutFromSeats(seats, parts, stage) {
   return { layout: { stage: { preset: stage.preset, w: stage.w, d: stage.d }, spots }, assigns };
 }
 
+// ---------- 擺設的小工具：新增椅子／樂器、打擊桌 ----------
+const SMALL_KINDS = ['table', 'cymbal', 'drum', 'smallgong', 'triangle', 'small'];
+const spotFp = (sp) => seatFootprint({ inst: sp.label, shape: sp.shape }, sp.label);
+// 小樂器：大鼓、大軍鼓這種大的鼓不算
+const isSmall = (sp) => { const f = spotFp(sp); return !!f && SMALL_KINDS.includes(f.kind) && !(f.kind === 'drum' && f.w > 0.6); };
+export function addChair(layout, S) { const sp = { id: rid(), kind: 'chair', label: '', section: '', x: 0, y: S.d / 2 }; layout.spots.push(sp); return sp; }
+export async function askInst() {
+  return formDialog({ title: '新增樂器', submit: '加進擺設', fields: [
+    { name: 'label', label: '樂器名稱（例：定音鼓、打擊桌、鍵盤）', required: true, value: '' },
+    { name: 'extra', label: '每首自己填誰打', type: 'toggle', text: '不是編制裡的聲部（例：打擊桌、鍵盤、外聘的樂器）', value: false }] });
+}
+export function addInst(layout, v, S) { const sp = { id: rid(), kind: /桌/.test(v.label) ? 'obj' : 'inst', label: v.label, section: '打擊', x: 0, y: S.d / 2, ...(v.extra || /桌/.test(v.label) ? { extra: true } : {}), ...(/桌/.test(v.label) ? { shape: 'table' } : {}) }; layout.spots.push(sp); return sp; }
+// 小樂器放到附近（3 公尺內）的打擊桌；沒有就在旁邊新增一張；再按一次拿下來；選桌子是清空
+export function toggleTable(layout, sid) {
+  const sp = layout.spots.find((x) => x.id === sid); if (!sp) return null;
+  if (sp.onTable) { delete sp.onTable; return '已從打擊桌拿下來'; }
+  if (sp.kind === 'obj') { let n = 0; layout.spots.forEach((x) => { if (x.onTable === sid) { delete x.onTable; n++; } }); return n ? '打擊桌上的樂器都拿下來了' : '桌上沒有樂器'; }
+  if (!isSmall(sp)) return '只有三角鐵、鈴鼓、木魚、鈸這類小樂器可以放打擊桌';
+  let table = null, bd = 3;
+  for (const x of layout.spots) if (x.kind === 'obj' && x.id !== sid) { const d = Math.hypot(x.x - sp.x, x.y - sp.y); if (d < bd) { bd = d; table = x; } }
+  if (!table) { table = { id: rid(), kind: 'obj', label: '打擊桌', shape: 'table', extra: true, section: '打擊', x: sp.x, y: sp.y + 0.3 }; layout.spots.push(table); }
+  sp.onTable = table.id;
+  return '放到打擊桌上了';
+}
+export const canTable = (layout, sp) => !!sp && (!!sp.onTable || (sp.kind === 'obj' && layout.spots.some((x) => x.onTable === sp.id)) || (sp.kind !== 'chair' && isSmall(sp)));
+
 // ---------- 自動把還沒排的人放進空位 ----------
 export function autoFill(assigns, spots, parts) {
   const byId = new Map(parts.map((p) => [p.id, p]));
@@ -77,6 +103,10 @@ function toSeats(layout, assigns, extraNames) {
     if (sp.kind === 'obj' || (sp.kind === 'inst' && sp.extra)) {
       const nm = extraNames[sp.id] || '';
       const s = { k: 'x:' + sp.id, part: null, inst: sp.label, x: sp.x, y: sp.y, spot: sp.id, ...(sp.shape ? { shape: sp.shape } : {}), ...(typeof sp.rot === 'number' ? { rot: sp.rot } : {}), ...(nm ? { name: nm } : { noPerson: true }), ...(sp.noStand ? { noStand: true } : {}) };
+      seats.push(s); seatOfSpot.set(sp.id, s);
+    } else if (sp.kind === 'inst' && sp.onTable) {
+      // 放在打擊桌上、這首沒人打的：名稱照樣寫在桌上
+      const s = { k: 'x:' + sp.id, part: null, inst: sp.label, noPerson: true, x: sp.x, y: sp.y, spot: sp.id, onTable: `x:${sp.onTable}|null` };
       seats.push(s); seatOfSpot.set(sp.id, s);
     } else if (sp.kind === 'inst') ghosts.push({ name: sp.label, x: sp.x, y: sp.y, spot: sp.id, ...(typeof sp.rot === 'number' ? { rot: sp.rot } : {}) });
     // 椅子：每首坐的人、拿的樂器都不一樣；這首沒人坐就只是一張空椅子（不寫樂器、不分組顏色）
@@ -138,11 +168,13 @@ export async function fixedSeatingView({ id, pc, folder, ens, order, pts, myAsg,
       bar.hidden = false;
       $('#fx-what').textContent = `${name(a)}・${partName(a)}：再點一個位置（空的椅子、樂器，或別人的位置＝交換）`;
       $('#fx-off').hidden = !a.spot; $('#fx-who').hidden = true;
+      const tsp = a.spot && spotOf(a.spot), tb = $('#fx-table'); tb.hidden = !(canEdit && canTable(layout, tsp)); if (tsp) tb.textContent = tsp.onTable ? '從打擊桌拿下來' : '放到打擊桌';
     } else if (pickSpot) {
       const sp = spotOf(pickSpot);
       bar.hidden = false;
       $('#fx-what').textContent = sp.kind === 'chair' ? '空椅子（點下面「還沒排位置」的人，再點這裡）' : `${sp.label}${extraNames[sp.id] ? `：${extraNames[sp.id]} 打` : ''}`;
       $('#fx-off').hidden = true; $('#fx-who').hidden = !(canEdit && (sp.extra || sp.kind === 'obj'));
+      const tb = $('#fx-table'); tb.hidden = !(canEdit && canTable(layout, sp)); tb.textContent = sp.onTable ? '從打擊桌拿下來' : sp.kind === 'obj' ? '清空打擊桌' : '放到打擊桌';
     } else bar.hidden = true;
     $('#fx-state').textContent = dirty ? '尚未儲存' : '已儲存';
     bind();
@@ -225,6 +257,16 @@ export async function fixedSeatingView({ id, pc, folder, ens, order, pts, myAsg,
       if (v.n.trim()) extraNames[sp.id] = v.n.trim(); else delete extraNames[sp.id];
       dirty = true; draw();
     });
+    // 改擺設（整場一起變）：馬上存到資料夾
+    const saveLayout = async (msg) => { mySave = Date.now(); const r = await sb.rpc('save_folder_layout', { fid: folder.id, ens, layout }); if (r.error) return toast('儲存失敗：' + r.error.message, 'bad'); toast(msg + '（整場擺設一起改了）', 'ok'); draw(); };
+    $('#fx-table')?.addEventListener('click', async () => {
+      const sid = pickSpot || (pick != null && assigns[pick].spot); if (!sid) return;
+      const m = toggleTable(layout, sid); if (!m) return;
+      if (m.startsWith('只有')) return toast(m, 'bad');
+      await saveLayout(m);
+    });
+    $('#fx-addchair')?.addEventListener('click', async () => { pickSpot = addChair(layout, st).id; pick = null; await saveLayout('加了一張椅子在舞台中間，要移位置請到「編輯舞台擺設」長按拖'); });
+    $('#fx-addinst')?.addEventListener('click', async () => { const v = await askInst(); if (!v) return; pickSpot = addInst(layout, v, st).id; pick = null; await saveLayout('加了樂器在舞台中間，要移位置請到「編輯舞台擺設」長按拖'); });
     $('#fx-auto')?.addEventListener('click', () => { autoFill(assigns, layout.spots, pts); dirty = true; draw(); toast('已把還沒排的人放進空位'); });
     $('#fx-save')?.addEventListener('click', async () => {
       // 存的時候不帶「這個位置畫什麼樂器」（那是擺設的事），之後取消固定擺設也不會怪
@@ -249,9 +291,9 @@ export async function fixedSeatingView({ id, pc, folder, ens, order, pts, myAsg,
       ${next ? `<a class="btn sm ghost" data-goto href="#/pieces/${next.id}/seating">${esc(next.title)} →</a>` : '<span></span>'}</div>`;
   return `<a class="back no-print" href="#/pieces/${id}">← ${esc(pc.title)}</a>${nav}
     <div class="page-head"><div><h1>座位表</h1><div class="sub">${esc(pc.title)}・整場固定擺設（椅子、樂器不動，只排人）<span id="fx-state" class="chip"></span></div></div>
-      <div class="actions no-print">${canEdit ? `<a class="btn ghost" href="#/folder/${folder.id}/layout/${ens}">編輯舞台擺設</a><button class="btn ghost" id="fx-auto">自動排進空位</button>` : ''}<button class="btn ghost" id="fx-link">複製連結</button><button class="btn" id="fx-print">列印</button>${canEdit ? '<button class="btn pri" id="fx-save">儲存</button>' : ''}</div></div>
+      <div class="actions no-print">${canEdit ? `<button class="btn ghost" id="fx-addchair">＋ 椅子</button><button class="btn ghost" id="fx-addinst">＋ 樂器</button><a class="btn ghost" href="#/folder/${folder.id}/layout/${ens}">編輯舞台擺設</a><button class="btn ghost" id="fx-auto">自動排進空位</button>` : ''}<button class="btn ghost" id="fx-link">複製連結</button><button class="btn" id="fx-print">列印</button>${canEdit ? '<button class="btn pri" id="fx-save">儲存</button>' : ''}</div></div>
     ${canEdit ? '<p class="small muted fx-hint no-print">換位置：<b>點一個人，再點要去的位置</b>（空椅子或樂器）；點到別人的位置就是兩人交換。打擊的人可以<b>長按半秒拖</b>，調整他站在樂器旁邊的哪裡。椅子、打擊樂器整場都在同樣的地方，要改擺設請按「編輯舞台擺設」。</p>' : ''}
-    <div id="fx-bar" class="fx-bar no-print" hidden><b id="fx-what"></b><button class="btn sm ghost" id="fx-off">移到「還沒排位置」</button><button class="btn sm ghost" id="fx-who">填誰打</button><button class="btn sm ghost" id="fx-x">取消</button></div>
+    <div id="fx-bar" class="fx-bar no-print" hidden><b id="fx-what"></b><button class="btn sm ghost" id="fx-off">移到「還沒排位置」</button><button class="btn sm ghost" id="fx-who">填誰打</button><button class="btn sm ghost" id="fx-table">放到打擊桌</button><button class="btn sm ghost" id="fx-x">取消</button></div>
     <div id="fx-box" class="seat-box"></div>
     <div class="no-print"><h3 class="small" id="fx-untitle" style="margin:10px 0 0"></h3><div id="fx-tray" class="fx-tray"></div></div>`;
 }
@@ -314,7 +356,7 @@ route('/folder/:fid/layout/:ens', async ({ fid, ens }) => {
     $('#ly-box').innerHTML = seatSvg({ stage: st(), seats, parts: [], ringers: [], sel: selI, empties, selSpot: sel });
     const sp = layout.spots.find((x) => x.id === sel), bar = $('#ly-bar');
     bar.hidden = !sp;
-    if (sp) { $('#ly-what').textContent = sp.kind === 'chair' ? '椅子' : `${sp.kind === 'obj' ? '桌子' : '樂器'}：${sp.label || ''}`; $('#ly-stand').textContent = sp.noStand ? '加回譜架' : '刪除譜架'; $('#ly-name').hidden = sp.kind === 'chair'; }
+    if (sp) { $('#ly-what').textContent = sp.kind === 'chair' ? '椅子' : `${sp.kind === 'obj' ? '桌子' : '樂器'}：${sp.label || ''}`; $('#ly-stand').textContent = sp.noStand ? '加回譜架' : '刪除譜架'; $('#ly-name').hidden = sp.kind === 'chair'; const tb = $('#ly-table'); tb.hidden = !canTable(layout, sp); tb.textContent = sp.onTable ? '從打擊桌拿下來' : sp.kind === 'obj' ? '清空打擊桌' : '放到打擊桌'; }
     $('#ly-state').textContent = dirty ? '尚未儲存' : '已儲存';
     $('#ly-n').textContent = `椅子 ${layout.spots.filter((x) => x.kind === 'chair').length} 張・樂器 ${layout.spots.filter((x) => x.kind === 'inst').length} 樣`;
     bindDrag();
@@ -346,14 +388,9 @@ route('/folder/:fid/layout/:ens', async ({ fid, ens }) => {
   const selSpot = () => layout.spots.find((x) => x.id === sel);
   const rotate = (deg) => { const sp = selSpot(); if (!sp) return; const cur = typeof sp.rot === 'number' ? sp.rot : standAngle(sp, { x: 0, y: -0.1 }); if (deg == null) delete sp.rot; else sp.rot = (((cur + deg) % 360) + 360) % 360; dirty = true; draw(); };
   const addSpot = async (kind) => {
-    if (kind === 'chair') { const S = st(); layout.spots.push({ id: rid(), kind: 'chair', label: '', section: '', x: 0, y: S.d / 2 }); sel = layout.spots[layout.spots.length - 1].id; dirty = true; draw(); return toast('加了一張椅子在舞台中間，長按拖到要放的地方'); }
-    const v = await formDialog({ title: kind === 'chair' ? '新增椅子' : '新增樂器', submit: '加進擺設', fields: kind === 'chair'
-      ? [{ name: 'label', label: '聲部（例：二胡1、中阮）', value: '' }, { name: 'section', label: '組別', type: 'select', value: '拉弦', options: SECTIONS.map((x) => [x, x]) }]
-      : [{ name: 'label', label: '樂器名稱（例：定音鼓、打擊桌、鍵盤）', required: true, value: '' }, { name: 'extra', label: '每首自己填誰打', type: 'toggle', text: '不是編制裡的聲部（例：打擊桌、鍵盤、外聘的樂器）', value: false }] });
-    if (!v) return;
-    const S = st();
-    layout.spots.push({ id: rid(), kind: kind === 'chair' ? 'chair' : /桌/.test(v.label) ? 'obj' : 'inst', label: v.label, section: kind === 'chair' ? v.section : '打擊', x: 0, y: S.d / 2, ...(kind !== 'chair' && v.extra ? { extra: true } : {}) });
-    sel = layout.spots[layout.spots.length - 1].id; dirty = true; draw();
+    if (kind === 'chair') { sel = addChair(layout, st()).id; dirty = true; draw(); return toast('加了一張椅子在舞台中間，長按拖到要放的地方'); }
+    const v = await askInst(); if (!v) return;
+    sel = addInst(layout, v, st()).id; dirty = true; draw(); toast('加在舞台中間了，長按拖到要放的地方');
   };
   setTimeout(() => {
     draw();
@@ -363,6 +400,7 @@ route('/folder/:fid/layout/:ens', async ({ fid, ens }) => {
     $('#ly-r').addEventListener('click', () => rotate(15));
     $('#ly-c').addEventListener('click', () => rotate(null));
     $('#ly-x').addEventListener('click', () => { sel = null; draw(); });
+    $('#ly-table').addEventListener('click', () => { const m = toggleTable(layout, sel); if (m) toast(m); dirty = true; draw(); });
     $('#ly-stand').addEventListener('click', () => { const sp = selSpot(); if (!sp) return; if (sp.noStand) delete sp.noStand; else sp.noStand = true; dirty = true; draw(); });
     $('#ly-name').addEventListener('click', async () => {
       const sp = selSpot(); if (!sp) return;
@@ -399,6 +437,6 @@ route('/folder/:fid/layout/:ens', async ({ fid, ens }) => {
       <div class="actions"><button class="btn ghost" id="ly-chair">＋ 椅子</button><button class="btn ghost" id="ly-inst">＋ 樂器</button><button class="btn ghost" id="ly-regen">用某一首重新產生</button><button class="btn pri" id="ly-save">儲存</button></div></div>
     <p class="small muted fx-hint">這裡只擺椅子和樂器，整場演出（資料夾裡每一首${ENS[ens]}）都用這個擺設。<b>長按</b>椅子或樂器半秒再拖；點一下選取，可以轉方向、改名稱、刪除。</p>
     <div id="ly-src" class="card" hidden>${pickSource()}<button class="btn sm ghost danger" id="ly-off">不用整場固定擺設</button></div>
-    <div id="ly-bar" class="fx-bar" hidden><b id="ly-what"></b><button class="btn sm" id="ly-l">⟲ 左轉</button><button class="btn sm" id="ly-r">右轉 ⟳</button><button class="btn sm ghost" id="ly-c">朝指揮</button><button class="btn sm ghost" id="ly-name">改名稱</button><button class="btn sm ghost" id="ly-stand">刪除譜架</button><button class="btn sm ghost danger" id="ly-del">刪除</button><button class="btn sm ghost" id="ly-x">完成</button></div>
+    <div id="ly-bar" class="fx-bar" hidden><b id="ly-what"></b><button class="btn sm" id="ly-l">⟲ 左轉</button><button class="btn sm" id="ly-r">右轉 ⟳</button><button class="btn sm ghost" id="ly-c">朝指揮</button><button class="btn sm ghost" id="ly-table">放到打擊桌</button><button class="btn sm ghost" id="ly-name">改名稱</button><button class="btn sm ghost" id="ly-stand">刪除譜架</button><button class="btn sm ghost danger" id="ly-del">刪除</button><button class="btn sm ghost" id="ly-x">完成</button></div>
     <div id="ly-box" class="seat-box"></div>`;
 });
