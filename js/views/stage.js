@@ -44,7 +44,8 @@ export function layoutFromSeats(seats, parts, stage) {
 const SMALL_KINDS = ['table', 'cymbal', 'drum', 'smallgong', 'triangle', 'small'];
 const spotFp = (sp) => seatFootprint({ inst: sp.label, shape: sp.shape }, sp.label);
 // 小樂器：大鼓、大軍鼓這種大的鼓不算
-const isSmall = (sp) => { const f = spotFp(sp); return !!f && SMALL_KINDS.includes(f.kind) && !(f.kind === 'drum' && f.w > 0.6); };
+// 吊鈸掛在自己的架子上，不放桌子
+const isSmall = (sp) => { const f = spotFp(sp); return !!f && SMALL_KINDS.includes(f.kind) && !(f.kind === 'drum' && f.w > 0.6) && !/吊/.test(sp.label || ''); };
 export function addChair(layout, S) { const sp = { id: rid(), kind: 'chair', label: '', section: '', x: 0, y: S.d / 2 }; layout.spots.push(sp); return sp; }
 export async function askInst() {
   return formDialog({ title: '新增樂器', submit: '加進擺設', fields: [
