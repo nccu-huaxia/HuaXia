@@ -49,7 +49,7 @@ function instShape(f) {
   }
 }
 // 譜架（或樂器＋譜架）：整組依方向旋轉；拖靠外側的把手可以轉
-const standDist = (f) => (f ? (f.kind === 'timpani' ? 1.45 : f.kind === 'paigu' ? 0.98 : X0 + f.d + 0.12) : STAND_AHEAD);
+export const standDist = (f) => (f ? (f.kind === 'timpani' ? 1.45 : f.kind === 'paigu' ? 0.98 : X0 + f.d + 0.12) : STAND_AHEAD);
 const instCenter = (f) => (f.kind === 'timpani' ? 0.9 : f.kind === 'paigu' ? 0.68 : X0 + f.d / 2);
 const standSvg = (ang, interactive, f = null, noStand = false) => {
   const sx = standDist(f);
@@ -89,7 +89,7 @@ export function seatIsOut(stage, s, fp, follow) {
 }
 // vis(i)：'on' 正常、'dim' 淡淡顯示且不能拖（已固定的聲部）、'hide' 不畫
 // empties：固定擺設裡這首沒人坐的椅子（淡淡的圓圈、寫聲部）；selSpot：被選取的擺設位置
-export function seatSvg({ stage, seats, parts, ringers, interactive = false, compact = false, sel = -1, vis = null, ghosts = [], empties = [], selSpot = null }) {
+export function seatSvg({ stage, seats, parts, ringers, interactive = false, compact = false, sel = -1, vis = null, ghosts = [], empties = [], selSpot = null, stands = [] }) {
   const w = stage.w, d = stage.d, pad = 0.6;
   const partOf = new Map(parts.map((p) => [p.id, p]));
   const c = conductorAt();
@@ -172,6 +172,7 @@ export function seatSvg({ stage, seats, parts, ringers, interactive = false, com
     <g class="cond" transform="translate(${c.x} ${Y(c.y)})"><rect x="-0.35" y="-0.22" width="0.7" height="0.44" rx="0.08" /><text y="0.065">指揮</text></g>
     ${ghosts.map((g) => { const f = instFootprint(g.name), ang = standAngle(g, conductorAt()), r = (ang * Math.PI) / 180, ic = f ? instCenter(f) : 0.5;
       return `<g class="seat-u ghost ${g.spot && g.spot === selSpot ? 'sel-spot' : ''}" ${g.spot ? `data-spot="${g.spot}"` : ''} transform="translate(${g.x} ${Y(g.y)})" style="--c: var(--s-perc)"><title>${esc(g.name)}（這首沒有，但還擺在台上）</title>${standSvg(ang, false, f)}<text class="it" x="${(Math.cos(r) * ic).toFixed(2)}" y="${(Math.sin(r) * ic + 0.05).toFixed(2)}">${esc(String(g.name).slice(0, 6))}</text><text class="it-p" x="${(Math.cos(r) * ic).toFixed(2)}" y="${(Math.sin(r) * ic + 0.22).toFixed(2)}">這首沒人打</text></g>`; }).join('')}
+    ${stands.map((t) => `<g class="stand shared" transform="translate(${t.x.toFixed(2)} ${Y(t.y).toFixed(2)}) rotate(${t.ang.toFixed(1)})"><line x1="0" y1="-0.32" x2="0" y2="0.32" /></g>`).join('')}
     ${empties.map((e) => { const ang = standAngle(e, conductorAt());
       return `<g class="seat-u empty-chair ${e.spot === selSpot ? 'sel-spot' : ''}" data-spot="${e.spot}" transform="translate(${e.x} ${Y(e.y)})" style="--c: var(${SEC_VAR[e.section] || '--muted'})">${standSvg(ang, false, null, !!e.noStand)}<circle r="0.36" /><text class="nm" y="0.06">${esc(e.mark || '空')}</text>${compact ? '' : `<text class="pt" y="-0.46">${esc(String(e.label || '').slice(0, 5))}</text>`}</g>`; }).join('')}
     ${(() => { const g = order.filter((i) => !vis || vis(i) !== 'hide').map((i) => seat(seats[i], i)); return g.map((x) => x.u).join('') + links + g.map((x) => x.o).join(''); })()}
