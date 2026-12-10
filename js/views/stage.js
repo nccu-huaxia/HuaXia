@@ -3,7 +3,7 @@
 // 每個人多記一個 spot（坐哪個位置），x、y 直接用那個位置的座標，所以列印、曲目頁的小座位表都不用改。
 import { sb, state, route, render, $, $$, esc, toast, empty, formDialog } from '../core.js';
 import { seatSvg, seatLabel, standAngle } from './seating.js';
-import { byTitle, percKey, isPercPart, seatFootprint, instFootprint, guessSection, asgKey, STAGES, SECTIONS, canonInst, conductorAt } from '../logic.js';
+import { byTitle, carryGuestSeats, percKey, percKeys, isPercPart, seatFootprint, instFootprint, guessSection, asgKey, STAGES, SECTIONS, canonInst, conductorAt } from '../logic.js';
 
 const ENS = { tutti: '大團', sizhu: '絲竹' };
 const rid = () => 's' + Math.random().toString(36).slice(2, 9);
@@ -75,8 +75,19 @@ export function autoFill(assigns, spots, parts) {
     if (a.spot) continue;
     const pt = byId.get(a.part); if (!pt) continue;
     let cand;
-    if (isPercPart(pt)) cand = free((s) => s.kind === 'inst' && !s.extra && percKey(s.label) === percKey(pt.name));
-    else {
+    if (isPercPart(pt)) {
+      // 打擊：先找同一樣樂器；擺設裡沒有這樣樂器，而且這個人已經有別的樂器位置，就算他已經在台上了
+      const keys = percKeys(pt.name);
+      cand = free((s) => s.kind === 'inst' && !s.extra && keys.includes(percKey(s.label)));
+      if (!cand.length && assigns.some((b) => b !== a && b.k === a.k && b.spot)) continue;
+      if (!cand.length) {
+        // 都沒有：放到離打擊區最近、這首沒人打的樂器，再不然放最近的空椅子
+        const inst = spots.filter((s) => s.kind !== 'chair'), cx = inst.reduce((t, s) => t + s.x, 0) / (inst.length || 1), cy = inst.reduce((t, s) => t + s.y, 0) / (inst.length || 1);
+        const near = (list) => list.sort((p, q) => Math.hypot(p.x - cx, p.y - cy) - Math.hypot(q.x - cx, q.y - cy));
+        cand = near(free((s) => s.kind === 'inst' && !s.extra));
+        if (!cand.length) cand = near(free((s) => s.kind === 'chair'));
+      }
+    } else {
       cand = free((s) => s.kind === 'chair' && canonInst(s.label, true) === canonInst(pt.name, true));
       if (!cand.length) { const sec = pt.section || guessSection(pt.name); cand = free((s) => s.kind === 'chair' && s.section === sec); }
       if (!cand.length) cand = free((s) => s.kind === 'chair');
@@ -94,8 +105,9 @@ function toSeats(layout, assigns, extraNames) {
   for (const a of assigns) {
     const sp = a.spot && byId.get(a.spot); if (!sp) continue;
     // 樂器跟著位置，不跟著人：坐椅子的人不畫樂器；站在樂器位置的人畫那個位置的樂器
-    const shape = sp.kind === 'chair' ? 'none' : sp.shape || instFootprint(sp.label)?.kind || 'none';
-    const s = { k: a.k, part: a.part, x: sp.x, y: sp.y, spot: sp.id, shape, ...(sp.kind !== 'chair' && typeof a.px === 'number' ? { px: a.px, py: a.py } : {}), ...(sp.kind !== 'chair' ? { label: sp.label } : {}), ...(typeof sp.rot === 'number' ? { rot: sp.rot } : {}), ...(sp.noStand ? { noStand: true } : {}) };
+    // 樂器大小照位置的樂器名稱算（不管誰站上去、這首有沒有人打，都一樣大）
+    const fp = sp.kind === 'chair' ? { shape: 'none' } : sp.shape ? { shape: sp.shape } : instFootprint(sp.label) ? { fpName: sp.label } : { shape: 'none' };
+    const s = { k: a.k, part: a.part, x: sp.x, y: sp.y, spot: sp.id, ...fp, ...(sp.kind !== 'chair' && typeof a.px === 'number' ? { px: a.px, py: a.py } : {}), ...(sp.kind !== 'chair' ? { label: sp.label } : {}), ...(typeof sp.rot === 'number' ? { rot: sp.rot } : {}), ...(sp.noStand ? { noStand: true } : {}) };
     seats.push(s); seatOfSpot.set(sp.id, s);
   }
   for (const sp of spots) {
@@ -139,8 +151,10 @@ export async function fixedSeatingView({ id, pc, folder, ens, order, pts, myAsg,
   const layout = folder.layouts[ens];
   const st = { preset: 'hall', ...STAGES.hall, ...(layout.stage || {}) };
   const spotIds = new Set(layout.spots.map((s) => s.id));
-  const savedSpot = new Map((saved?.seats || []).filter((s) => s.spot && spotIds.has(s.spot)).map((s) => [`${s.k}|${s.part}`, s.spot]));
-  const savedPos = new Map((saved?.seats || []).filter((s) => typeof s.px === 'number').map((s) => [`${s.k}|${s.part}`, s]));
+  // 本來用名字排、後來加入網站的人：位置接到帳號上
+  const carried = carryGuestSeats(saved?.seats || [], myAsg, state.people, rs);
+  const savedSpot = new Map(carried.filter((s) => s.spot && spotIds.has(s.spot)).map((s) => [`${s.k}|${s.part}`, s.spot]));
+  const savedPos = new Map(carried.filter((s) => typeof s.px === 'number').map((s) => [`${s.k}|${s.part}`, s]));
   let assigns = myAsg.map((a) => { const key = `${asgKey(a)}|${a.part_id}`, ps = savedPos.get(key); return { k: asgKey(a), part: a.part_id, spot: savedSpot.get(key) || null, ...(ps ? { px: ps.px, py: ps.py } : {}) }; });
   // 同一個位置不能兩個人：後面的人先拿下來
   { const seen = new Set(); for (const a of assigns) { if (a.spot && seen.has(a.spot)) a.spot = null; if (a.spot) seen.add(a.spot); } }
@@ -159,7 +173,10 @@ export async function fixedSeatingView({ id, pc, folder, ens, order, pts, myAsg,
     const { seats, empties, ghosts } = toSeats(layout, assigns, extraNames);
     const selI = pick != null ? seats.findIndex((s) => s.k === assigns[pick].k && s.part === assigns[pick].part) : -1;
     $('#fx-box').innerHTML = seatSvg({ stage: st, seats, parts: pts, ringers: rs, sel: selI, empties, ghosts, selSpot: pickSpot });
-    const un = assigns.map((a, i) => (a.spot ? -1 : i)).filter((i) => i >= 0);
+    // 打擊的人另一個聲部在擺設裡沒有那樣樂器：他已經在台上了，不列在「還沒排位置」
+    const onStage = new Set(assigns.filter((a) => a.spot).map((a) => a.k));
+    const isPercA = (a) => isPercPart(pts.find((p) => p.id === a.part));
+    const un = assigns.map((a, i) => (a.spot || (isPercA(a) && onStage.has(a.k)) ? -1 : i)).filter((i) => i >= 0);
     $('#fx-tray').innerHTML = un.length ? un.map((i) => `<button data-a="${i}" class="${pick === i ? 'on' : ''}">${esc(name(assigns[i]))}・${esc(partName(assigns[i]))}</button>`).join('') : '<span class="small muted">每個人都有位置了</span>';
     $('#fx-untitle').textContent = `還沒排位置（${un.length}）`;
     const bar = $('#fx-bar');
@@ -270,7 +287,7 @@ export async function fixedSeatingView({ id, pc, folder, ens, order, pts, myAsg,
     $('#fx-auto')?.addEventListener('click', () => { autoFill(assigns, layout.spots, pts); dirty = true; draw(); toast('已把還沒排的人放進空位'); });
     $('#fx-save')?.addEventListener('click', async () => {
       // 存的時候不帶「這個位置畫什麼樂器」（那是擺設的事），之後取消固定擺設也不會怪
-      const seats = toSeats(layout, assigns, extraNames).seats.map((q) => { if (String(q.k).startsWith('x:')) return q; const { shape, label, ...r } = q; return r; });
+      const seats = toSeats(layout, assigns, extraNames).seats.map((q) => { if (String(q.k).startsWith('x:')) return q; const { shape, label, fpName, ...r } = q; return r; });
       const stage = { ...(saved?.stage || {}), preset: st.preset, w: st.w, d: st.d, fixed: folder.id, extraNames };
       mySave = Date.now();
       const r = await sb.from('seating_charts').upsert({ piece_id: id, stage, seats });

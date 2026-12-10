@@ -397,7 +397,8 @@ export const INST_SHAPES = {
 };
 const shapeOf = (k) => { const v = INST_SHAPES[k]; return v ? { kind: k === 'snare' ? 'drum' : k, w: v[1], d: v[2] } : null; };
 // 座位上的樂器形狀：手動選的形狀（shape）優先，'none' 是只畫譜架；沒選就依名稱判斷
-export function seatFootprint(s, partName = '') { if (s?.shape === 'none') return null; return shapeOf(s?.shape) || instFootprint(partName || s?.inst); }
+// fpName：固定擺設裡「這個位置是什麼樂器」，優先用它（誰站上去都畫同一個大小）
+export function seatFootprint(s, partName = '') { if (s?.shape === 'none') return null; return shapeOf(s?.shape) || instFootprint(s?.fpName || partName || s?.inst); }
 export function instFootprint(name) {
   const n = zhInst(name);
   if (/鍵盤|鋼琴|keyboard|piano/i.test(n)) return { kind: 'keys', w: 1.4, d: 0.45 };
