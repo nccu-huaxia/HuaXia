@@ -204,6 +204,11 @@ export async function run(fn, ok) {
     return r ?? true;
   } catch (e) { console.warn(e); toast(errText(e), 'bad'); return null; }
 }
+// 同時讀好幾份資料，照順序回傳；任何一份讀不到就跳出提示並回傳 null（讀不到不能當成沒有資料時用）
+export async function readAll(...queries) {
+  const r = await run(async () => { const rs = await Promise.all(queries); return rs.find((x) => x.error) || { rows: rs.map((x) => x.data) }; });
+  return r && r.rows;
+}
 
 // ---------- 表單對話框 ----------
 // fields: [{ name, label, type: text|textarea|date|time|number|select|checks|url|email|toggle, options, value, required, hint, full }]

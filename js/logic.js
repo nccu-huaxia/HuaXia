@@ -583,6 +583,30 @@ export function findPartByName(inst, parts) {
 // 曲目照名稱排，數字照大小（「2.」排在「10.」前面）：曲名開頭打 1、2、3 就能決定曲序
 export const byTitle = (a, b) => String(a.title || '').localeCompare(String(b.title || ''), 'zh-Hant', { numeric: true });
 
+// ---------- 曲目資料夾與封存 ----------
+// items：piece_folder_items 的列（{ folder_id, piece_id }）
+const idsIn = (folderId, items) => new Set(items.filter((x) => x.folder_id === folderId).map((x) => x.piece_id));
+// 資料夾的座位表、舞台擺設要算哪些曲目：沒封存的資料夾只算沒封存的，已封存的資料夾全部都算
+export function folderPieces(folder, pieces, items) {
+  const ids = idsIn(folder.id, items);
+  return pieces.filter((x) => ids.has(x.id) && (folder.archived || !x.archived)).sort(byTitle);
+}
+// 封存（archived = true）或取消封存資料夾時，要列給幹部勾選的曲目。
+// 封存時，還在其他沒封存的資料夾（others）裡的預設不勾；取消封存時全勾
+export function folderArchivePlan(folder, archived, pieces, folders, items) {
+  const ids = idsIn(folder.id, items);
+  const active = archived ? folders.filter((f) => f.id !== folder.id && !f.archived) : [];
+  return pieces.filter((x) => ids.has(x.id) && !!x.archived !== archived).sort(byTitle).map(({ id, title }) => {
+    const others = active.filter((f) => items.some((x) => x.folder_id === f.id && x.piece_id === id)).map((f) => f.name);
+    return { id, title, others, checked: !others.length };
+  });
+}
+// 勾選曲目的選項：沒封存的，加上已經選著的（cur）；不然封存的曲目會在儲存時不見
+export const pieceChoices = (pieces, cur = []) => pieces.filter((x) => !x.archived || cur.includes(x.id)).sort(byTitle)
+  .map((x) => [x.id, x.title + (x.archived ? '（已封存）' : '')]);
+// 勾選前後差在哪些曲目：只寫入增減的部分
+export const pieceDiff = (cur, ids) => ({ add: ids.filter((x) => !cur.includes(x)), del: cur.filter((x) => !ids.includes(x)) });
+
 // 把一首的座位表套到另一首：同一個人坐同一個位置。先找「同一個人＋同名聲部」，再找同一個人的其他位置；
 // 對不到的人不放（打開那首時會自動排進空位）。手動加的樂器照搬。
 export function copySeats(srcSeats, srcParts, dstParts, dstAsg) {

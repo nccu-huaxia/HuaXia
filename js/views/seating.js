@@ -1,7 +1,7 @@
 // 座位表：依編制自動排位，拖曳微調；可以手動加樂器（打名字）；大團／絲竹可以一首一首往下排；幹部與組長可以儲存
 import { sb, state, route, go, esc, run, toast, empty, nameOf, formDialog, $, $$ } from '../core.js';
 import { fixedSeatingView } from './stage.js';
-import { byTitle, carryGuestSeats, asgKey, copySeats, percLayout, applyPercLayout, percGhosts, syncStageExtras, stageShape, onStage, instFootprint, seatFootprint, INST_SHAPES, percLead, isPercPart, STAGES, SEAT_STYLES, SECTIONS, autoSeat, reconcileSeats, conductorAt, guessSection, STAND_AHEAD } from '../logic.js';
+import { byTitle, folderPieces, carryGuestSeats, asgKey, copySeats, percLayout, applyPercLayout, percGhosts, syncStageExtras, stageShape, onStage, instFootprint, seatFootprint, INST_SHAPES, percLead, isPercPart, STAGES, SEAT_STYLES, SECTIONS, autoSeat, reconcileSeats, conductorAt, guessSection, STAND_AHEAD } from '../logic.js';
 
 export const ENSEMBLE = { tutti: '大團', sizhu: '絲竹' };
 const isExtra = (s) => String(s.k).startsWith('x:');
@@ -192,15 +192,16 @@ route('/pieces/:id/seating', async ({ id }) => {
   // 同一團（大團／絲竹）本學期的曲目，照曲目頁的順序，可以按上一首／下一首
   const ens = pc.data.ensemble || 'tutti';
   // 從資料夾的「座位表」進來：上一首／下一首照資料夾裡的曲目；否則照同一團（大團／絲竹）
-  const { data: allLive } = await sb.from('pieces').select('id,title,ensemble').eq('archived', false);
-  const live = (allLive || []).sort(byTitle);
+  const { data: allP } = await sb.from('pieces').select('id,title,ensemble,archived');
+  const live = (allP || []).filter((x) => !x.archived).sort(byTitle);
   let folder = null, order = live.filter((x) => (x.ensemble || 'tutti') === ens);
   const fid = (() => { try { return sessionStorage.getItem('seatFolder'); } catch { return null; } })();
   if (fid) {
-    const [{ data: fd }, { data: fi }] = await Promise.all([sb.from('piece_folders').select('id,name,layouts').eq('id', fid).maybeSingle(), sb.from('piece_folder_items').select('piece_id').eq('folder_id', fid)]);
-    const ids = new Set((fi || []).map((x) => x.piece_id));
-    if (fd && ids.has(id)) { folder = fd; order = live.filter((x) => ids.has(x.id)); }
+    const [{ data: fd }, { data: fi }] = await Promise.all([sb.from('piece_folders').select('id,name,layouts,archived').eq('id', fid).maybeSingle(), sb.from('piece_folder_items').select('folder_id,piece_id').eq('folder_id', fid)]);
+    if (fd && (fi || []).some((x) => x.piece_id === id)) { folder = fd; order = folderPieces(fd, allP || [], fi); }
   }
+  // 從已封存的資料夾進來：就算用的是別的資料夾的固定擺設，上一首／下一首仍照這個資料夾
+  const from = folder?.archived ? folder : null;
   // 不是從資料夾進來（例：手機直接開連結）：這首如果在有整場固定擺設的資料夾裡，也一樣用固定擺設
   if (!folder || !folder.layouts?.[ens]?.spots?.length) {
     const { data: its } = await sb.from('piece_folder_items').select('folder_id').eq('piece_id', id);
@@ -209,11 +210,10 @@ route('/pieces/:id/seating', async ({ id }) => {
       const { data: fs } = await sb.from('piece_folders').select('id,name,layouts,archived').in('id', fids);
       const pref = chart.data?.stage?.fixed;
       const cand = (fs || []).filter((f) => f.layouts?.[ens]?.spots?.length).sort((a, b) => (b.id === pref) - (a.id === pref) || (a.archived ? 1 : 0) - (b.archived ? 1 : 0))[0];
-      if (cand) {
-        folder = cand;
-        const { data: fi2 } = await sb.from('piece_folder_items').select('piece_id').eq('folder_id', cand.id);
-        const ids2 = new Set((fi2 || []).map((x) => x.piece_id));
-        order = live.filter((x) => ids2.has(x.id));
+      if (cand) folder = cand;
+      if (cand && !from) {
+        const { data: fi2 } = await sb.from('piece_folder_items').select('folder_id,piece_id').eq('folder_id', cand.id);
+        order = folderPieces(cand, allP || [], fi2 || []);
         try { sessionStorage.setItem('seatFolder', cand.id); } catch { }
       }
     }
@@ -222,7 +222,7 @@ route('/pieces/:id/seating', async ({ id }) => {
   // 資料夾有「整場固定擺設」：椅子、樂器不動，只排人
   if (folder && folder.layouts?.[ens]?.spots?.length) {
     const pts0 = parts.data || [];
-    return fixedSeatingView({ id, pc: pc.data, folder, ens, order, pts: pts0, myAsg: (asg.data || []).filter((a) => pts0.some((x) => x.id === a.part_id)), rs: ringers.data || [], saved: chart.data, canEdit: p.seatEdit });
+    return fixedSeatingView({ id, pc: pc.data, folder, navName: (from || folder).name, ens, order, pts: pts0, myAsg: (asg.data || []).filter((a) => pts0.some((x) => x.id === a.part_id)), rs: ringers.data || [], saved: chart.data, canEdit: p.seatEdit });
   }
   // 打擊位置一樣：可以勾任何曲目（大團、絲竹都可以）；資料夾／同一團的排前面
   const inOrder = new Set(order.map((x) => x.id));
@@ -726,9 +726,9 @@ route('/pieces/:id/seating', async ({ id }) => {
 // 「最終座位表」入口：跳到這團本學期第一首曲子的座位表，之後按下一首往下排
 // 資料夾的座位表：記住是從哪個資料夾來的，打開資料夾裡第一首
 route('/seating/folder/:fid', async ({ fid }) => {
-  const [{ data: fi }, { data: all }] = await Promise.all([sb.from('piece_folder_items').select('piece_id').eq('folder_id', fid), sb.from('pieces').select('id,title').eq('archived', false)]);
-  const ids = new Set((fi || []).map((x) => x.piece_id));
-  const first = (all || []).filter((x) => ids.has(x.id)).sort(byTitle)[0];
+  const [{ data: f }, { data: fi }, { data: all }] = await Promise.all([sb.from('piece_folders').select('id,archived').eq('id', fid).maybeSingle(),
+    sb.from('piece_folder_items').select('folder_id,piece_id').eq('folder_id', fid), sb.from('pieces').select('id,title,archived')]);
+  const first = f && folderPieces(f, all || [], fi || [])[0];
   if (!first) return empty('這個資料夾還沒有曲目', '先在「樂譜與編制」把曲目加進這個資料夾。', '<a class="btn" href="#/pieces">回曲目</a>');
   try { sessionStorage.setItem('seatFolder', fid); } catch { }
   setTimeout(() => location.replace(`#/pieces/${first.id}/seating`));

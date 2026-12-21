@@ -3,7 +3,7 @@
 // 每個人多記一個 spot（坐哪個位置），x、y 直接用那個位置的座標，所以列印、曲目頁的小座位表都不用改。
 import { sb, state, route, render, $, $$, esc, toast, empty, formDialog } from '../core.js';
 import { seatSvg, seatLabel, standAngle, standDist } from './seating.js';
-import { byTitle, carryGuestSeats, percKey, percKeys, isPercPart, seatFootprint, instFootprint, guessSection, asgKey, STAGES, SECTIONS, canonInst, conductorAt } from '../logic.js';
+import { folderPieces, carryGuestSeats, percKey, percKeys, isPercPart, seatFootprint, instFootprint, guessSection, asgKey, STAGES, SECTIONS, canonInst, conductorAt } from '../logic.js';
 
 const ENS = { tutti: '大團', sizhu: '絲竹' };
 const rid = () => 's' + Math.random().toString(36).slice(2, 9);
@@ -175,7 +175,7 @@ function nearestSpot(spots, x, y, parts) {
 const svgPoint = (svg, ev) => { const pt = svg.createSVGPoint(); pt.x = ev.clientX; pt.y = ev.clientY; return pt.matrixTransform(svg.getScreenCTM().inverse()); };
 
 // ---------- 每首：誰坐哪裡（椅子、樂器不動，只動人） ----------
-export async function fixedSeatingView({ id, pc, folder, ens, order, pts, myAsg, rs, saved, canEdit }) {
+export async function fixedSeatingView({ id, pc, folder, navName, ens, order, pts, myAsg, rs, saved, canEdit }) {
   const layout = folder.layouts[ens];
   const st = { preset: 'hall', ...STAGES.hall, ...(layout.stage || {}) };
   const spotIds = new Set(layout.spots.map((s) => s.id));
@@ -346,7 +346,7 @@ export async function fixedSeatingView({ id, pc, folder, ens, order, pts, myAsg,
     }));
   });
   const nav = `<div class="seat-nav no-print">${prev ? `<a class="btn sm ghost" data-goto href="#/pieces/${prev.id}/seating">← ${esc(prev.title)}</a>` : '<span></span>'}
-      <span class="small muted">📁 ${esc(folder.name)}・${ENS[ens]}・第 ${at + 1}／${order.length} 首</span>
+      <span class="small muted">📁 ${esc(navName)}・${ENS[ens]}${at < 0 ? '' : `・第 ${at + 1}／${order.length} 首`}</span>
       ${next ? `<a class="btn sm ghost" data-goto href="#/pieces/${next.id}/seating">${esc(next.title)} →</a>` : '<span></span>'}</div>`;
   return `<a class="back no-print" href="#/pieces/${id}">← ${esc(pc.title)}</a>${nav}
     <div class="page-head"><div><h1>座位表</h1><div class="sub">${esc(pc.title)}・整場固定擺設（椅子、樂器不動，只排人）<span id="fx-state" class="chip"></span></div></div>
@@ -362,16 +362,16 @@ route('/folder/:fid/layout/:ens', async ({ fid, ens }) => {
   const p = state.p;
   if (!p.seatEdit) return empty('只有幹部、組長、指導老師可以編輯舞台擺設');
   const [{ data: folder }, { data: items }, { data: allP }] = await Promise.all([
-    sb.from('piece_folders').select('id,name,layouts').eq('id', fid).maybeSingle(),
-    sb.from('piece_folder_items').select('piece_id').eq('folder_id', fid),
-    sb.from('pieces').select('id,title,ensemble').eq('archived', false),
+    sb.from('piece_folders').select('id,name,layouts,archived').eq('id', fid).maybeSingle(),
+    sb.from('piece_folder_items').select('folder_id,piece_id').eq('folder_id', fid),
+    sb.from('pieces').select('id,title,ensemble,archived'),
   ]);
   if (!folder) return empty('找不到這個資料夾', '', '<a class="btn" href="#/pieces">回曲目</a>');
-  const ids = new Set((items || []).map((x) => x.piece_id));
-  const mine = (allP || []).filter((x) => ids.has(x.id) && (x.ensemble || 'tutti') === ens).sort(byTitle);
+  const mine = folderPieces(folder, allP || [], items || []).filter((x) => (x.ensemble || 'tutti') === ens);
   let layout = folder.layouts?.[ens] ? JSON.parse(JSON.stringify(folder.layouts[ens])) : null;
   let sel = null, dirty = false;
   const st = () => ({ preset: 'hall', ...STAGES.hall, ...(layout?.stage || {}) });
+  try { sessionStorage.setItem('seatFolder', fid); } catch { }  // 按「← 座位表」回去時，上一首／下一首照這個資料夾
   const back = mine[0] ? `#/pieces/${mine[0].id}/seating` : '#/pieces';
 
   // 從某一首產生（或重新產生）擺設

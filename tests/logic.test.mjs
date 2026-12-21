@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { perms, eventDefaults, calendarsFor, partShortage, rateLevel, twParts, twToIso, daysFromToday, defaultRollStatus, progressPct, twWeekday } from '../js/logic.js';
+import { perms, eventDefaults, calendarsFor, partShortage, rateLevel, twParts, twToIso, daysFromToday, defaultRollStatus, progressPct, twWeekday, folderArchivePlan, folderPieces, pieceChoices, pieceDiff } from '../js/logic.js';
 
 test('槍手只有 ringer 身分時是 ringerOnly，不算社內成員', () => {
   const p = perms(['ringer']);
@@ -480,4 +480,57 @@ test('還沒加入網站的人加入後：座位表接到帳號，位置不變',
   assert.deepEqual(r[0], { k: 'u:u9', part: 'p1', x: 3, y: 4, rot: 20 });
   assert.equal(r[1].pair, 'u:u9|p1');
   assert.deepEqual(carryGuestSeats(saved, [{ part_id: 'p1', user_id: 'u8' }], people), saved);   // 名字對不上就不動
+});
+
+// ---------- 封存資料夾與行程曲目 ----------
+const P = (id, title, archived = false, ensemble = 'tutti') => ({ id, title, archived, ensemble });
+const inFolder = (folder_id, ...ids) => ids.map((piece_id) => ({ folder_id, piece_id }));
+const NOW = { id: 'f1', name: '1151公演', archived: false };
+const NEXT = { id: 'f2', name: '絲竹比賽', archived: false };
+const OLD = { id: 'f3', name: '1142公演', archived: true };
+
+test('封存資料夾：只列出裡面還沒封存的曲目，照曲名排，預設全勾', () => {
+  const pieces = [P('b', '2. 草蜢'), P('a', '1. 春節序曲'), P('c', '3. 早就封存', true), P('d', '不在這個資料夾')];
+  const plan = folderArchivePlan(NOW, true, pieces, [NOW], inFolder('f1', 'a', 'b', 'c'));
+  assert.deepEqual(plan, [
+    { id: 'a', title: '1. 春節序曲', others: [], checked: true },
+    { id: 'b', title: '2. 草蜢', others: [], checked: true },
+  ]);
+});
+
+test('封存資料夾：還在其他沒封存的資料夾裡的預設不勾，並帶出資料夾名稱；只在已封存的資料夾裡的照勾', () => {
+  const items = [...inFolder('f1', 'a', 'b'), ...inFolder('f2', 'a'), ...inFolder('f3', 'a', 'b')];
+  const plan = folderArchivePlan(NOW, true, [P('a', '甲'), P('b', '乙')], [NOW, NEXT, OLD], items);
+  assert.deepEqual(plan.find((x) => x.id === 'a'), { id: 'a', title: '甲', others: ['絲竹比賽'], checked: false });
+  assert.deepEqual(plan.find((x) => x.id === 'b'), { id: 'b', title: '乙', others: [], checked: true });
+});
+
+test('封存資料夾：裡面沒有曲目、或都已經封存時，沒有要列的', () => {
+  assert.deepEqual(folderArchivePlan(NOW, true, [P('a', '甲')], [NOW], []), []);
+  assert.deepEqual(folderArchivePlan(NOW, true, [P('a', '甲', true)], [NOW], inFolder('f1', 'a')), []);
+});
+
+test('取消封存資料夾：列出裡面已封存的曲目，預設全勾，也在別的資料夾裡的一樣勾', () => {
+  const items = [...inFolder('f3', 'a', 'b', 'c'), ...inFolder('f2', 'a')];
+  const plan = folderArchivePlan(OLD, false, [P('a', '1', true), P('b', '2', true), P('c', '3')], [NEXT, OLD], items);
+  assert.deepEqual(plan.map((x) => [x.id, x.checked, x.others]), [['a', true, []], ['b', true, []]]);
+});
+
+test('資料夾的座位表：沒封存的資料夾只算沒封存的曲目，已封存的資料夾連已封存的曲目一起算', () => {
+  const pieces = [P('b', '10. 乙', true), P('a', '2. 甲'), P('d', '別的資料夾')];
+  assert.deepEqual(folderPieces(NOW, pieces, inFolder('f1', 'a', 'b')).map((x) => x.id), ['a']);
+  assert.deepEqual(folderPieces(OLD, pieces, [...inFolder('f3', 'a', 'b'), ...inFolder('f2', 'd')]).map((x) => x.id), ['a', 'b']);
+});
+
+test('行程的曲目選項：沒封存的，加上這場已經掛著的已封存曲目；新增行程只有沒封存的', () => {
+  const pieces = [P('c', '丙', true), P('b', '2. 乙', true), P('a', '1. 甲')];
+  assert.deepEqual(pieceChoices(pieces, ['b']), [['a', '1. 甲'], ['b', '2. 乙（已封存）']]);
+  assert.deepEqual(pieceChoices(pieces), [['a', '1. 甲']]);
+});
+
+test('儲存行程的曲目：只改備註時沒有增減（含已封存的）；取消勾選的才移除', () => {
+  const cur = ['a', 'b'], pieces = [P('a', '甲', true), P('b', '乙', true), P('c', '丙')];
+  const ticked = pieceChoices(pieces, cur).map(([id]) => id).filter((id) => cur.includes(id));  // 表單沒動過時送出的勾選
+  assert.deepEqual(pieceDiff(cur, ticked), { add: [], del: [] });
+  assert.deepEqual(pieceDiff(cur, ['b', 'c']), { add: ['c'], del: ['a'] });
 });
