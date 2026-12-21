@@ -1,6 +1,6 @@
 import { secsOf, mySecs } from '../core.js';
-import { sb, state, me, route, go, esc, run, toast, formDialog, pageHead, empty, chipPerson, activePeople, nameOf, render, $, $$, DEMO, sectionChip, armDelete } from '../core.js';
-import { byTitle, parseLineupRows, splitNames, matchPerson, guessPieces, findPartByName, cleanName, shortageOf, pieceShortage, divisiOf, parentChoices, divisiMovePlan, deleteCounts, SECTIONS, guessSection, autoSeat, reconcileSeats, STAGES, parseNeeded, matchPart, partNameFromFile } from '../logic.js';
+import { sb, state, me, route, go, esc, run, readAll, toast, formDialog, pageHead, empty, chipPerson, activePeople, nameOf, render, $, $$, DEMO, sectionChip, armDelete } from '../core.js';
+import { byTitle, parseLineupRows, splitNames, matchPerson, guessPieces, findPartByName, cleanName, shortageOf, pieceShortage, divisiOf, parentChoices, divisiMovePlan, deleteCounts, SECTIONS, guessSection, autoSeat, reconcileSeats, STAGES, parseNeeded, matchPart, partNameFromFile, folderArchivePlan, pieceChoices, pieceDiff } from '../logic.js';
 import { seatSvg } from './seating.js';
 
 async function loadAll(pieceId = null) {
@@ -242,22 +242,47 @@ async function editScore(s) {
 async function editFolder(f = null) {
   const v = await formDialog({ title: f ? '資料夾' : '新增資料夾', submit: f ? '儲存' : '建立', danger: f ? '刪除資料夾' : null,
     fields: [{ name: 'name', label: '資料夾名稱', required: true, value: f?.name || '', placeholder: '例：1151公演、絲竹比賽', full: true },
-      ...(f ? [{ name: 'archived', label: '封存', type: 'toggle', text: '封存這個資料夾（平常不顯示，按「顯示封存」才看得到）', value: f.archived },
+      ...(f ? [{ name: 'archived', label: '封存', type: 'toggle', text: '封存這個資料夾（平常不顯示，按「顯示封存」才看得到）', value: f.archived,
+        hint: f.archived ? '取消封存時，接著可以選裡面的曲目要不要一起取消封存' : '封存時，接著可以選裡面的曲目要不要一起封存' },
         { type: 'note', text: '刪除資料夾只會刪掉這個分類，裡面的曲目還在「全部曲目」。' }] : [])] });
   if (!v) return;
   if (v.__danger) await run(() => sb.from('piece_folders').delete().eq('id', f.id), '已刪除資料夾');
-  else if (f) await run(() => sb.from('piece_folders').update({ name: v.name, archived: !!v.archived }).eq('id', f.id), v.archived && !f.archived ? '已封存資料夾' : '已儲存');
+  else if (f && v.archived !== f.archived) { if (!(await archiveFolder(f, v.name, v.archived))) return; }
+  else if (f) await run(() => sb.from('piece_folders').update({ name: v.name }).eq('id', f.id), '已儲存');
   else await run(() => sb.from('piece_folders').insert({ name: v.name, sort: Date.now() % 2147483647 }), '已建立資料夾');
   render();
+}
+// 封存或取消封存資料夾：先列出裡面的曲目讓幹部勾選，再一起寫入。
+// 回傳要不要重畫：按取消或讀不到資料時什麼都沒寫入，回傳 false；寫入過（包括中途失敗）回傳 true
+async function archiveFolder(f, name, archived) {
+  const word = archived ? '封存' : '取消封存';
+  // 重新讀一次：畫面可能開了很久，別人已經改過
+  const got = await readAll(sb.from('pieces').select('id,title,archived'), sb.from('piece_folders').select('id,name,archived'), sb.from('piece_folder_items').select('folder_id,piece_id'));
+  if (!got) return false;
+  const plan = folderArchivePlan(f, archived, ...got);
+  let ids = [];
+  if (plan.length) {
+    const v = await formDialog({ title: `${word}「${name}」`, submit: word, fields: [{ name: 'ids', label: `一起${word}的曲目`, type: 'checks', full: true,
+      value: plan.filter((x) => x.checked).map((x) => x.id),
+      options: plan.map((x) => [x.id, x.title + (x.others.length ? `（還在${x.others.map((n) => `「${n}」`).join('')}）` : '')]),
+      hint: plan.some((x) => x.others.length) ? '還在其他沒封存的資料夾裡的曲目，預設不勾' : '' }] });
+    if (!v) return false;
+    ids = v.ids;
+  }
+  // 先寫曲目、再寫資料夾：中途失敗時資料夾的狀態還沒變，重做一次就會接著完成
+  if (ids.length && !(await run(() => sb.from('pieces').update({ archived }).in('id', ids)))) return true;
+  const ok = await run(() => sb.from('piece_folders').update({ name, archived }).eq('id', f.id).select('id').single(), `已${word}資料夾${ids.length ? `和 ${ids.length} 首曲目` : ''}`);
+  if (!ok && ids.length) toast(`曲目已${word}，但資料夾沒有存好，請再${word}一次`, 'bad');
+  return true;
 }
 // 勾選這個資料夾要放哪些曲目
 async function pickFolderPieces(f, pieces, items) {
   const cur = items.filter((x) => x.folder_id === f.id).map((x) => x.piece_id);
   const v = await formDialog({ title: `放進「${f.name}」的曲目`, submit: '儲存',
     fields: [{ name: 'ids', label: '勾選曲目（一首可以放在好幾個資料夾）', type: 'checks', full: true, value: cur,
-      options: pieces.filter((pc) => !pc.archived || cur.includes(pc.id)).map((pc) => [pc.id, pc.title + (pc.archived ? '（已封存）' : '')]) }] });
+      options: pieceChoices(pieces, cur) }] });
   if (!v) return;
-  const add = v.ids.filter((x) => !cur.includes(x)), del = cur.filter((x) => !v.ids.includes(x));
+  const { add, del } = pieceDiff(cur, v.ids);
   await run(async () => {
     if (del.length) { const d = await sb.from('piece_folder_items').delete().eq('folder_id', f.id).in('piece_id', del); if (d.error) return d; }
     return add.length ? sb.from('piece_folder_items').insert(add.map((piece_id) => ({ folder_id: f.id, piece_id }))) : { data: null };
@@ -326,12 +351,12 @@ route('/pieces', async () => {
   const total = list.filter((x) => !x.archived).reduce((n, x) => n + (Number(x.duration_min) || 0), 0);
   const head = pageHead('樂譜與編制', `${p.insider ? `本學期 ${list.filter((x) => !x.archived).length} 首・總長約 <span class="mono">${Math.round(total)}</span> 分鐘` : '你參與演出的曲目'}`,
     `${p.insider ? '<a class="btn sm" href="#/lineup">所有編制</a><a class="btn sm" href="#/seating/tutti">座位表：大團</a><a class="btn sm" href="#/seating/sizhu">座位表：絲竹</a>' : ''}${p.officer ? `<button class="btn ghost sm" id="arch">${showArch ? '隱藏封存' : '顯示封存'}</button><button class="btn sm" id="add-folder">＋ 新增資料夾</button><button class="btn pri" id="add-piece">＋ 新增曲目</button>` : ''}`);
-  if (!list.length) return head + empty('還沒有曲目', p.officer ? '按「新增曲目」，再為每首曲子設定聲部和排人。' : '幹部建立曲目與編制後會出現在這裡。');
+  if (!list.length && !fl.length) return head + empty('還沒有曲目', p.officer ? '按「新增曲目」，再為每首曲子設定聲部和排人。' : '幹部建立曲目與編制後會出現在這裡。');
   if (!p.insider) return head + `<div class="piece-grid">${list.map((pc) => card(pc)).join('')}</div>`;
   // 最下面固定一個「全部曲目」
   return head + fl.map(folderBox).join('') + `<details class="pfolder all" data-folder="all" ${isOpen('all') ? 'open' : ''}>
       <summary><span class="pf-name">📁 全部曲目</span><span class="muted small">${list.length} 首</span></summary>
-      <div class="piece-grid">${list.map((pc) => card(pc)).join('')}</div></details>`;
+      ${list.length ? `<div class="piece-grid">${list.map((pc) => card(pc)).join('')}</div>` : '<p class="muted small pf-empty">沒有未封存的曲目。</p>'}</details>`;
 });
 
 route('/pieces/:id', async ({ id }) => {

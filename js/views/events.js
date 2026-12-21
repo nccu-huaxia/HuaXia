@@ -1,7 +1,7 @@
 import { secsOf, mySecs } from '../core.js';
-import { sb, state, me, route, go, esc, run, toast, formDialog, armDelete, pageHead, empty, fmtDate, fmtTime, fmtRange, chipPerson, nameOf, sectionChip, render, $, $$, DEMO } from '../core.js';
+import { sb, state, me, route, go, esc, run, readAll, toast, formDialog, armDelete, pageHead, empty, fmtDate, fmtTime, fmtRange, chipPerson, nameOf, sectionChip, render, $, $$, DEMO } from '../core.js';
 import { shrink } from './announcements.js';
-import { byTitle, KIND_LABEL, LEAVE_LABEL, ATT_LABEL, SECTIONS, sectionsOf, isAttend, eventDefaults, kindsDefaults, kindsLabel, twParts, twWeekday, twToIso, daysFromToday, defaultRollStatus, replyLine, rateLevel } from '../logic.js';
+import { byTitle, pieceChoices, pieceDiff, KIND_LABEL, LEAVE_LABEL, ATT_LABEL, SECTIONS, sectionsOf, isAttend, eventDefaults, kindsDefaults, kindsLabel, twParts, twWeekday, twToIso, daysFromToday, defaultRollStatus, replyLine, rateLevel } from '../logic.js';
 
 export async function invokeFn(name, body) {
   if (DEMO) return { ok: true };
@@ -36,15 +36,13 @@ export function eventCard(e, { leave } = {}) {
     <div class="ev-side">${flag}</div></a>`;
 }
 
-async function pieceOptions() {
-  const { data } = await sb.from('pieces').select('id,title').eq('archived', false).order('title');
-  return (data || []).sort(byTitle).map((p) => [p.id, p.title]);
-}
-
 export async function editEvent(ev = null) {
   if (!state.semester) { toast('請管理員先到「設定」建立目前學期', 'bad'); return; }
-  const [pieces, classes] = await Promise.all([pieceOptions(), sb.from('classes').select('id,name').then((r) => r.data || [])]);
-  const cur = ev ? (await sb.from('event_pieces').select('piece_id').eq('event_id', ev.id)).data?.map((x) => x.piece_id) : [];
+  // 讀不到曲目就不開表單：當成沒有掛曲目存回去，會弄丟原本掛著的
+  const got = await readAll(sb.from('pieces').select('id,title,archived'), ev ? sb.from('event_pieces').select('piece_id').eq('event_id', ev.id) : { data: [] }, sb.from('classes').select('id,name'));
+  if (!got) return;
+  const [pieces, linked, classes] = got;
+  const cur = linked.map((x) => x.piece_id);
   const s = ev ? twParts(ev.starts_at) : null, e2 = ev ? twParts(ev.ends_at) : null;
   const v = await formDialog({
     title: ev ? '編輯行程' : '新增行程',
@@ -58,7 +56,7 @@ export async function editEvent(ev = null) {
       { name: 'location', label: '地點', value: ev?.location, placeholder: '例：721、視聽館' },
       { name: 'sections', label: '分部課組別（可複選）', type: 'checks', full: true, value: sectionsOf(ev), options: SECTIONS.map((x) => [x, x]), hint: '有勾「分部課」時才需要。好幾組一起上就都勾，例如彈撥＋低音' },
       { name: 'class_id', label: '教學班', type: 'select', value: ev?.class_id || '', options: [['', '（不是教學班）'], ...classes.map((c) => [c.id, c.name])], hint: '有勾「教學班」時才需要' },
-      { name: 'pieces', label: '這次練習的曲目', type: 'checks', value: cur, options: pieces, full: true, hint: '有勾選曲目時，沒被排到這些曲目的人自動算「無曲」，不計入出席率' },
+      { name: 'pieces', label: '這次練習的曲目', type: 'checks', value: cur, options: pieceChoices(pieces, cur), full: true, hint: '有勾選曲目時，沒被排到這些曲目的人自動算「無曲」，不計入出席率' },
       { name: 'note', label: '備註／練習順序', type: 'textarea', value: ev?.note, full: true, placeholder: '例：\n19:30 草蜢\n20:30 春節序曲', hint: '寫在這裡的內容，會一起出現在 Discord 的每週詢問和前一天提醒' },
       { name: 'counts', label: '出席率', type: 'toggle', text: '這次計入出席率', value: ev ? ev.counts_attendance : true },
       { name: 'notify', label: '通知', type: 'toggle', text: '同步發送通知（DC）', value: !ev },
@@ -85,8 +83,12 @@ export async function editEvent(ev = null) {
   const saved = await run(() => ev ? sb.from('events').update(row).eq('id', ev.id).select().single() : sb.from('events').insert(row).select().single());
   if (!saved) return;
   const id = saved.data.id;
-  await sb.from('event_pieces').delete().eq('event_id', id);
-  if (v.pieces.length) await sb.from('event_pieces').insert(v.pieces.map((p) => ({ event_id: id, piece_id: p })));
+  // 只寫入增減的曲目，其他掛著的不動；失敗時行程已經存好，再編輯一次就會接著完成
+  const { add, del } = pieceDiff(cur, v.pieces);
+  const piecesSaved = await run(async () => {
+    if (add.length) { const a = await sb.from('event_pieces').upsert(add.map((p) => ({ event_id: id, piece_id: p })), { ignoreDuplicates: true }); if (a.error) return a; }
+    return del.length ? sb.from('event_pieces').delete().eq('event_id', id).in('piece_id', del) : { data: null };
+  });
   // 換了行事曆時，先刪掉舊的 Google 行程
   if (ev?.gcal_event_id && ev.calendar_key !== row.calendar_key) {
     await invokeFn('calendar-sync', { action: 'delete', calendar_key: ev.calendar_key, gcal_event_id: ev.gcal_event_id }).catch(() => {});
@@ -94,7 +96,8 @@ export async function editEvent(ev = null) {
   }
   const sync = await invokeFn('calendar-sync', { action: 'upsert', event_id: id }).then(() => true, (e) => { toast('已儲存，但同步 Google 行事曆失敗：' + e.message, 'bad'); return false; });
   if (v.notify) await invokeFn('notify', { type: 'event', id, change: ev ? 'updated' : 'created' }).catch(() => {});
-  if (sync) toast(ev ? '行程已更新' : '行程已建立', 'ok');
+  if (!piecesSaved) toast('行程已儲存，但曲目沒有存好，請再編輯一次', 'bad');
+  else if (sync) toast(ev ? '行程已更新' : '行程已建立', 'ok');
   go(`/events/${id}`); render();
 }
 
