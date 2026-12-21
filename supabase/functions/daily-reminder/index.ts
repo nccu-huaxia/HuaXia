@@ -1,8 +1,10 @@
 // 每天晚上 20:00（台北）由排程呼叫：提醒明天的行程與幹部任務；
 // 每週日：把下週一到週日要算出席的行程，在還有人沒回覆的那幾組頻道問一次（不 @ 人），一場一個「確定會去」按鈕；
 // 明天：還沒回覆的人到他那組的頻道 @ 他，附「確定會去」「請假」按鈕
+// 公演結束後第 7、14、21 天：在幹部頻道列出還沒收回泠靈發的譜的曲目（docs/LINGLING.md）
 // 呼叫時需帶 header  x-cron-secret: <CRON_SECRET>
 import { admin, Btn, cors, discord, json, KIND, kindsOf, kindText, officerOnly } from "../_shared/common.ts";
+import { allRows, md, officerMessages, recallGroups } from "../_shared/reminder.js";
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
@@ -35,8 +37,6 @@ Deno.serve(async (req) => {
     const { data } = await db.rpc("event_rates", { sem });
     for (const r of data ?? []) rates.set(r.event_id, r);
   }
-  const WK = "日一二三四五六";
-  const md = (iso: string) => { const t = new Date(new Date(iso).getTime() + 8 * 3600e3); return `${t.getUTCMonth() + 1}/${t.getUTCDate()}（${WK[t.getUTCDay()]}）`; };
   // 行程的備註（例如「19:30 草蜢／20:30 春節序曲」），每行縮排放在行程下面
   // 備註沒寫，就自動寫開始到結束的時間，和勾選的曲目
   const piecesOf = (e: any) => (e.event_pieces ?? []).map((x: any) => x.pieces?.title).filter(Boolean) as string[];
@@ -120,12 +120,33 @@ Deno.serve(async (req) => {
   if (weekly) sent.push(`weekly:${weekly}`);
   if (nagged) sent.push(`unanswered:${nagged}`);
 
+  // 公演結束後還沒收回的譜；查詢失敗只寫進記錄，其他提醒照發
+  async function recallToday() {
+    try {
+      const concerts = await allRows((from: number, to: number) => db.from("events").select("id, title, starts_at, ends_at, kinds, event_pieces(pieces(id, title))")
+        .contains("kinds", ["concert"]).order("id").range(from, to));
+      const scores = await allRows((from: number, to: number) => db.from("scores").select("piece_id, file_path").order("id").range(from, to));
+      return recallGroups(concerts, scores, new Date());
+    } catch (e) {
+      console.log("recall reminder failed", e);
+      return [];
+    }
+  }
+
   const { data: tasks } = await db.from("tasks").select("title, due").eq("due", day).neq("status", "done");
   const offText = [
     off.length ? `**明天的幹部行程**\n${off.map(line).join("\n")}` : "",
     tasks?.length ? `**明天到期的任務**\n${tasks.map((t) => `• ${t.title}`).join("\n")}` : "",
   ].filter(Boolean).join("\n\n");
-  if (offText && await discord(hooks.officers, offText)) sent.push("officers");
+  let recalled = 0;
+  for (const m of officerMessages(offText, await recallToday())) {
+    // 連不上 Discord 時也只算這則沒發成，後面的照發
+    if (await discord(hooks.officers, m.text).catch((e) => { console.log("officers message failed", e); return false; })) {
+      if (m.officers) sent.push("officers");
+      recalled += m.recall;
+    } else if (m.recall) console.log("recall reminder not sent", m.recall);
+  }
+  if (recalled) sent.push(`recall:${recalled}`);
 
   return json({ ok: true, day, events: events?.length ?? 0, sent });
 });

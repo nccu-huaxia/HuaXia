@@ -140,9 +140,89 @@ export const twTime = (iso: string) =>
     timeZone: "Asia/Taipei", month: "numeric", day: "numeric", weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false,
   });
 
+// 每日提醒裡不連網的部分（tests/reminder.test.mjs 直接測，所以寫成 .js、不 import 別的檔）
+
+// 公演結束後第幾天提醒收回：一週一次共三次，某一晚沒發成功還有下一次，決定不收回的也不會一直被提醒
+const RECALL_DAYS = [7, 14, 21];
+// 台北時間的第幾天，兩個相減就是隔了幾天
+const twDayNo = (t) => Math.floor((new Date(t).getTime() + 8 * 3600e3) / 864e5);
+
+// 今天要提醒收回的曲目，依最後一場公演分組：[{ title, starts_at, pieces: [{ title, files }] }]
+// events 帶 event_pieces(pieces(id, title))；scores 帶 piece_id、file_path
+export function recallGroups(events, scores, now) {
+  const last = new Map(); // 曲目編號 → 最後一場公演（還沒結束的公演會是最後一場，天數就不會符合）
+  for (const concert of events.filter((e) => e.kinds.includes("concert"))) {
+    for (const { pieces: piece } of concert.event_pieces) {
+      const cur = last.get(piece.id);
+      if (!cur || new Date(concert.ends_at) > new Date(cur.concert.ends_at)) last.set(piece.id, { piece, concert });
+    }
+  }
+  const files = new Map(); // 曲目編號 → 樂譜路徑；只有示範錄音的登記沒有路徑，不算
+  for (const s of scores) if (s.file_path) files.set(s.piece_id, [...(files.get(s.piece_id) ?? []), s.file_path]);
+
+  const groups = new Map();
+  for (const { piece, concert } of last.values()) {
+    if (!RECALL_DAYS.includes(twDayNo(now) - twDayNo(concert.ends_at))) continue;
+    // lingling/ 開頭是泠靈發的（docs/LINGLING.md）；份數連網頁上傳的一起算，因為收回會一起刪
+    const paths = files.get(piece.id) ?? [];
+    if (!paths.some((p) => p.startsWith("lingling/"))) continue;
+    if (!groups.has(concert.id)) groups.set(concert.id, { title: concert.title, starts_at: concert.starts_at, pieces: [] });
+    groups.get(concert.id).pieces.push({ title: piece.title, files: paths.length });
+  }
+  return [...groups.values()];
+}
+
+// 12/11（五）
+const WK = "日一二三四五六";
+export const md = (iso) => { const t = new Date(new Date(iso).getTime() + 8 * 3600e3); return `${t.getUTCMonth() + 1}/${t.getUTCDate()}（${WK[t.getUTCDay()]}）`; };
+
+const MSG_MAX = 1990; // discord() 超過這個長度會直接截斷
+const clip = (s) => (s.length > 100 ? s.slice(0, 99) + "…" : s);
+
+// 收回提醒的訊息：一則放不下就分成好幾則，每一則都有標題、公演與說明，不漏掉任何一首
+function recallMessages(groups) {
+  const wrap = (lines) => ["**公演結束後還沒收回的譜**", ...lines, "請譜務在泠靈收回；收回會刪掉這幾首在 HuaXia 上的所有樂譜，包括別人放的。決定不收回的可以忽略。"].join("\n");
+  const out = [];
+  let lines = [], count = 0;
+  const flush = () => { if (count) out.push({ text: wrap(lines), recall: count }); lines = []; count = 0; };
+  for (const g of groups) {
+    const head = `${md(g.starts_at)}${clip(g.title)}`;
+    g.pieces.forEach((p, i) => {
+      const line = `• ${clip(p.title)}：${p.files} 份`;
+      const add = i ? [line] : [head, line];
+      if (wrap([...lines, ...add]).length > MSG_MAX) { flush(); lines = [head, line]; } else lines.push(...add);
+      count++;
+    });
+  }
+  flush();
+  return out;
+}
+
+// 發到幹部頻道的訊息：收回提醒接在行程與任務後面，一則放不下就另外發，不擠掉行程與任務
+// officers：這則有沒有行程與任務；recall：這則列了幾首要收回的
+export function officerMessages(offText, groups) {
+  const recall = recallMessages(groups).map((m) => ({ ...m, officers: false }));
+  if (!offText) return recall;
+  const joined = recall.length === 1 ? `${offText}\n\n${recall[0].text}` : "";
+  if (joined && joined.length <= MSG_MAX) return [{ text: joined, officers: true, recall: recall[0].recall }];
+  return [{ text: offText, officers: true, recall: 0 }, ...recall];
+}
+
+// 讀完所有列：Supabase 一次最多回傳 1000 列。page(from, to) 回傳那一段的 { data, error }，要有固定的排序
+export async function allRows(page) {
+  const out = [];
+  for (;;) {
+    const { data, error } = await page(out.length, out.length + 999);
+    if (error) throw new Error(error.message);
+    if (!data.length) return out;
+    out.push(...data);
+  }
+}
+
 // 每天晚上 20:00（台北）由排程呼叫：提醒明天的行程與幹部任務；
 // 每週日：把下週一到週日要算出席的行程，在還有人沒回覆的那幾組頻道問一次（不 @ 人），一場一個「確定會去」按鈕；
 // 明天：還沒回覆的人到他那組的頻道 @ 他，附「確定會去」「請假」按鈕
+// 公演結束後第 7、14、21 天：在幹部頻道列出還沒收回泠靈發的譜的曲目（docs/LINGLING.md）
 // 呼叫時需帶 header  x-cron-secret: <CRON_SECRET>
 
 Deno.serve(async (req) => {
@@ -176,8 +256,6 @@ Deno.serve(async (req) => {
     const { data } = await db.rpc("event_rates", { sem });
     for (const r of data ?? []) rates.set(r.event_id, r);
   }
-  const WK = "日一二三四五六";
-  const md = (iso: string) => { const t = new Date(new Date(iso).getTime() + 8 * 3600e3); return `${t.getUTCMonth() + 1}/${t.getUTCDate()}（${WK[t.getUTCDay()]}）`; };
   // 行程的備註（例如「19:30 草蜢／20:30 春節序曲」），每行縮排放在行程下面
   // 備註沒寫，就自動寫開始到結束的時間，和勾選的曲目
   const piecesOf = (e: any) => (e.event_pieces ?? []).map((x: any) => x.pieces?.title).filter(Boolean) as string[];
@@ -261,12 +339,33 @@ Deno.serve(async (req) => {
   if (weekly) sent.push(`weekly:${weekly}`);
   if (nagged) sent.push(`unanswered:${nagged}`);
 
+  // 公演結束後還沒收回的譜；查詢失敗只寫進記錄，其他提醒照發
+  async function recallToday() {
+    try {
+      const concerts = await allRows((from: number, to: number) => db.from("events").select("id, title, starts_at, ends_at, kinds, event_pieces(pieces(id, title))")
+        .contains("kinds", ["concert"]).order("id").range(from, to));
+      const scores = await allRows((from: number, to: number) => db.from("scores").select("piece_id, file_path").order("id").range(from, to));
+      return recallGroups(concerts, scores, new Date());
+    } catch (e) {
+      console.log("recall reminder failed", e);
+      return [];
+    }
+  }
+
   const { data: tasks } = await db.from("tasks").select("title, due").eq("due", day).neq("status", "done");
   const offText = [
     off.length ? `**明天的幹部行程**\n${off.map(line).join("\n")}` : "",
     tasks?.length ? `**明天到期的任務**\n${tasks.map((t) => `• ${t.title}`).join("\n")}` : "",
   ].filter(Boolean).join("\n\n");
-  if (offText && await discord(hooks.officers, offText)) sent.push("officers");
+  let recalled = 0;
+  for (const m of officerMessages(offText, await recallToday())) {
+    // 連不上 Discord 時也只算這則沒發成，後面的照發
+    if (await discord(hooks.officers, m.text).catch((e) => { console.log("officers message failed", e); return false; })) {
+      if (m.officers) sent.push("officers");
+      recalled += m.recall;
+    } else if (m.recall) console.log("recall reminder not sent", m.recall);
+  }
+  if (recalled) sent.push(`recall:${recalled}`);
 
   return json({ ok: true, day, events: events?.length ?? 0, sent });
 });

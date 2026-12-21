@@ -105,3 +105,8 @@
 - 新增 `plays_in_section(sec)`：排在某首未封存曲目、而且聲部屬於這一組（`piece_parts.section`）就算；`ann_read` 的組別分支改成「該組社員或老師，或排到該組聲部的啟用中帳號」。規則跟分組樂譜一致（槍手看排到的曲子裡同組的譜）。
 - 公告照片照著公告的可見範圍，不用另外改。Discord 通知仍只送到該組的 webhook。
 - `npm test` 93/93（新增組別公告測試）。上線前要在 Supabase 重新執行 `supabase/schema.sql`。
+
+## 2026-12-21 公演結束後提醒收回譜
+- 每日提醒在曲目的最後一場公演結束後第 7、14、21 天（台北日期），到幹部頻道列出還有泠靈發的譜（`file_path` 以 `lingling/` 開頭）的曲目與份數。只提醒，不刪譜。
+- 判斷與組訊息在 `supabase/functions/_shared/reminder.js`（不連網，`tests/reminder.test.mjs` 測）；打包腳本改成函式 import 哪幾個共用檔就併哪幾個。其他三個函式的單檔版沒有變。
+- `npm test` 124/124。上線要把 `supabase/dashboard/daily-reminder.ts` 重新貼到 `daily-reminder-` 函式並部署、確認設定頁填了幹部頻道 Webhook；不用改資料庫，也不用改排程。
