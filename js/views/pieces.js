@@ -1,6 +1,6 @@
 import { secsOf, mySecs } from '../core.js';
-import { sb, state, me, route, go, esc, run, readAll, toast, formDialog, pageHead, empty, chipPerson, activePeople, nameOf, render, $, $$, DEMO, sectionChip, armDelete } from '../core.js';
-import { byTitle, parseLineupRows, splitNames, matchPerson, guessPieces, findPartByName, cleanName, shortageOf, pieceShortage, divisiOf, parentChoices, divisiMovePlan, deleteCounts, SECTIONS, guessSection, autoSeat, reconcileSeats, STAGES, parseNeeded, matchPart, partNameFromFile, folderArchivePlan, pieceChoices, pieceDiff } from '../logic.js';
+import { sb, state, me, route, go, esc, run, readAll, toast, formDialog, pageHead, empty, chipPerson, activePeople, nameOf, render, $, $$, DEMO, sectionChip, armDelete, loadFolders } from '../core.js';
+import { byTitle, parseLineupRows, splitNames, matchPerson, guessPieces, findPartByName, cleanName, shortageOf, pieceShortage, divisiOf, parentChoices, divisiMovePlan, deleteCounts, SECTIONS, guessSection, autoSeat, reconcileSeats, STAGES, parseNeeded, matchPart, partNameFromFile, folderArchivePlan, pieceChoices, pieceDiff, folderOrder, folderNames, pieceTitles, scoreFileName } from '../logic.js';
 import { seatSvg } from './seating.js';
 
 async function loadAll(pieceId = null) {
@@ -28,7 +28,7 @@ async function editPiece(pc = null, folderId = null) {
     fields: [
       { name: 'title', label: '曲名', required: true, value: pc?.title, full: true },
       { name: 'composer', label: '作曲／編曲', value: pc?.composer },
-      { name: 'ensemble', label: '屬於', type: 'select', value: pc?.ensemble || 'tutti', options: [['tutti', '大團'], ['sizhu', '絲竹']], hint: '絲竹曲目的總譜只有排進這首曲子的人看得到；大團只有組長和聲部長看得到' },
+      { name: 'ensemble', label: '屬於', type: 'select', value: pc?.ensemble || 'tutti', options: [['tutti', '大團'], ['sizhu', '絲竹']] },
       { name: 'duration_min', label: '時長（分鐘）', type: 'number', step: '0.5', min: 0, value: pc?.duration_min },
       { name: 'notes', label: '備註', type: 'textarea', value: pc?.notes, full: true },
       { name: 'archived', label: '封存', type: 'toggle', text: '不在本學期曲目中（封存）', value: pc?.archived },
@@ -133,17 +133,15 @@ async function assign(part, asg, ringers) {
   render();
 }
 
-// Safari、iPhone、LINE／IG 內建瀏覽器會擋「等一下才開的新分頁」，所以點下去當下就先開空白分頁，拿到網址再導過去；
-// 連空白分頁都被擋（或內建瀏覽器不支援分頁）時，直接在目前這頁打開
-async function openScore(s) {
+// 點一下就下載：網址帶 download，Storage 會回「附件」和檔名，瀏覽器直接存檔、留在這一頁。
+// LINE、IG、FB 的內建瀏覽器不能存檔，照舊把樂譜打開來看
+const IN_APP = /\bLine\/|Instagram|FBAN|FBAV/i;
+async function getScore(s, pieceTitle) {
   if (!s.file_path) return;
   if (DEMO) return toast('示範模式不提供下載');
-  const w = window.open('', '_blank');
-  if (w) { try { w.opener = null; w.document.title = '樂譜載入中…'; w.document.body.textContent = '樂譜載入中…'; } catch { } }
   const { data, error } = await sb.storage.from('scores').createSignedUrl(s.file_path, 3600);
-  if (error) { w?.close(); return toast('無法開啟樂譜：你可能沒有這個聲部的權限', 'bad'); }
-  if (w && !w.closed) w.location.href = data.signedUrl;
-  else location.href = data.signedUrl;
+  if (error) return toast('無法下載樂譜：你可能沒有這個聲部的權限', 'bad');
+  location.href = IN_APP.test(navigator.userAgent) ? data.signedUrl : `${data.signedUrl}&download=${encodeURIComponent(scoreFileName(pieceTitle, s))}`;
 }
 
 const MAX = 20 * 1024 * 1024;
@@ -275,12 +273,20 @@ async function archiveFolder(f, name, archived) {
   if (!ok && ids.length) toast(`曲目已${word}，但資料夾沒有存好，請再${word}一次`, 'bad');
   return true;
 }
+// 照演出順序排這個資料夾裡的曲目
+async function orderFolder(f, pieces, items) {
+  const inside = pieces.filter((pc) => items.some((x) => x.folder_id === f.id && x.piece_id === pc.id)).sort(folderOrder(f.id, items));
+  const v = await formDialog({ title: `「${f.name}」的順序`, fields: [{ name: 'ids', label: '照演出順序排', type: 'order', full: true, options: inside.map((pc) => [pc.id, pc.title]) }] });
+  if (!v) return;
+  await run(() => sb.from('piece_folder_items').upsert(v.ids.map((piece_id, i) => ({ folder_id: f.id, piece_id, sort: i + 1 }))), '已排好順序');
+  render();
+}
 // 勾選這個資料夾要放哪些曲目
-async function pickFolderPieces(f, pieces, items) {
+async function pickFolderPieces(f, pieces, items, names) {
   const cur = items.filter((x) => x.folder_id === f.id).map((x) => x.piece_id);
   const v = await formDialog({ title: `放進「${f.name}」的曲目`, submit: '儲存',
     fields: [{ name: 'ids', label: '勾選曲目（一首可以放在好幾個資料夾）', type: 'checks', full: true, value: cur,
-      options: pieceChoices(pieces, cur) }] });
+      options: pieceChoices(pieces, cur, names) }] });
   if (!v) return;
   const { add, del } = pieceDiff(cur, v.ids);
   await run(async () => {
@@ -296,28 +302,26 @@ route('/pieces', async () => {
   const showArch = sessionStorage.getItem('arch') === '1';
   const mineParts = new Set(asg.filter((a) => a.user_id === me()).map((a) => a.part_id));
   const list = pieces.filter((pc) => showArch || !pc.archived);
-  // 資料夾（社員以上看得到；槍手只看到自己參與的曲目）
-  const [{ data: folders }, { data: items }] = p.insider
-    ? await Promise.all([sb.from('piece_folders').select('*').order('sort').order('created_at'), sb.from('piece_folder_items').select('*')])
-    : [{ data: [] }, { data: [] }];
-  const fl = (folders || []).filter((f) => showArch || !f.archived), it = items || [];
+  // 資料夾：槍手只看到有自己曲目的，裡面也只有自己參與的曲目（資料庫擋）
+  const { folders, items: it } = await loadFolders();
+  const fl = folders.filter((f) => showArch || !f.archived), names = pieceTitles(list, fl, it);
   const card = (pc, folder = null) => {
     const pts = parts.filter((x) => x.piece_id === pc.id);
     const short = pieceShortage(pts, asg);
     const my = pts.filter((pt) => mineParts.has(pt.id)).map((pt) => pt.name);
     return `<a class="piece-card ${pc.archived ? 'arch' : ''}" href="#/pieces/${pc.id}" ${p.officer ? `draggable="true" data-piece="${pc.id}"` : ''}>
       ${folder && p.officer ? `<button class="pc-out" data-out="${folder.id}" data-piece="${pc.id}" title="移出「${esc(folder.name)}」（曲目不會刪掉）">×</button>` : ''}
-      <h3>${esc(pc.title)}</h3><p class="muted small">${esc(pc.composer || '')}${pc.duration_min ? ` · <span class="mono">${pc.duration_min}′</span>` : ''}</p>
+      <h3>${esc(folder ? pc.title : names.get(pc.id))}</h3><p class="muted small">${esc(pc.composer || '')}${pc.duration_min ? ` · <span class="mono">${pc.duration_min}′</span>` : ''}</p>
       <div class="meta">${my.length ? `<span class="chip acc">我：${esc(my.join('、'))}</span>` : ''}${p.insider ? (short ? `<span class="chip bad">缺 ${short} 人</span>` : pts.length ? '<span class="chip ok">編制齊全</span>' : '<span class="chip">尚未設定編制</span>') : ''}</div></a>`;
   };
   const isOpen = (k) => { try { return localStorage.getItem('pf-' + k) !== '0'; } catch { return true; } };
   const folderBox = (f) => {
     const ids = new Set(it.filter((x) => x.folder_id === f.id).map((x) => x.piece_id));
-    const fp = list.filter((pc) => ids.has(pc.id)), mins = fp.filter((x) => !x.archived).reduce((n, x) => n + (Number(x.duration_min) || 0), 0);
+    const fp = list.filter((pc) => ids.has(pc.id)).sort(folderOrder(f.id, it)), mins = fp.filter((x) => !x.archived).reduce((n, x) => n + (Number(x.duration_min) || 0), 0);
     return `<details class="pfolder ${f.archived ? 'arch' : ''}" data-folder="${f.id}" ${isOpen(f.id) ? 'open' : ''}>
       <summary><span class="pf-name">📁 ${esc(f.name)}</span>${f.archived ? '<span class="chip">已封存</span>' : ''}<span class="muted small">${fp.length} 首${mins ? `・約 <span class="mono">${Math.round(mins)}</span> 分鐘` : ''}</span>
         <span class="pf-act"><a class="btn sm" href="#/seating/folder/${f.id}" data-seatf>座位表</a>${p.seatEdit ? ['tutti', 'sizhu'].filter((e) => fp.some((x) => (x.ensemble || 'tutti') === e)).map((e) => `<a class="btn sm ghost" href="#/folder/${f.id}/layout/${e}" data-seatf title="椅子、打擊樂器整場演出都不動">舞台擺設${fp.some((x) => (x.ensemble || 'tutti') !== e) ? `：${e === 'tutti' ? '大團' : '絲竹'}` : ''}</a>`).join('') : ''}</span>
-        ${p.officer ? `<span class="pf-act"><button class="btn sm ghost" data-pick="${f.id}">＋ 加曲目</button><button class="btn sm ghost" data-newin="${f.id}">＋ 新增曲目</button><button class="btn sm ghost" data-fedit="${f.id}">改名／刪除</button></span>` : ''}</summary>
+        ${p.officer ? `<span class="pf-act"><button class="btn sm ghost" data-pick="${f.id}">＋ 加曲目</button><button class="btn sm ghost" data-newin="${f.id}">＋ 新增曲目</button>${fp.length > 1 ? `<button class="btn sm ghost" data-forder="${f.id}">排順序</button>` : ''}<button class="btn sm ghost" data-fedit="${f.id}">改名／刪除</button></span>` : ''}</summary>
       ${fp.length ? `<div class="piece-grid">${fp.map((pc) => card(pc, f)).join('')}</div>` : `<p class="muted small pf-empty">${p.officer ? '還沒有曲目：按「＋ 加曲目」勾選，或把下面的曲目拖進來。' : '還沒有曲目。'}</p>`}
     </details>`;
   };
@@ -328,7 +332,8 @@ route('/pieces', async () => {
     $$('details.pfolder').forEach((d) => d.addEventListener('toggle', () => { try { localStorage.setItem('pf-' + d.dataset.folder, d.open ? '1' : '0'); } catch { } }));
     const stop = (e) => { e.preventDefault(); e.stopPropagation(); };
     $$('[data-seatf]').forEach((b) => b.addEventListener('click', (e) => e.stopPropagation()));
-    $$('[data-pick]').forEach((b) => b.addEventListener('click', (e) => { stop(e); pickFolderPieces(fl.find((f) => f.id === b.dataset.pick), pieces, it); }));
+    $$('[data-pick]').forEach((b) => b.addEventListener('click', (e) => { stop(e); pickFolderPieces(fl.find((f) => f.id === b.dataset.pick), pieces, it, pieceTitles(pieces, folders, it)); }));
+    $$('[data-forder]').forEach((b) => b.addEventListener('click', (e) => { stop(e); orderFolder(fl.find((f) => f.id === b.dataset.forder), pieces, it); }));
     $$('[data-newin]').forEach((b) => b.addEventListener('click', (e) => { stop(e); editPiece(null, b.dataset.newin); }));
     $$('[data-fedit]').forEach((b) => b.addEventListener('click', (e) => { stop(e); editFolder(fl.find((f) => f.id === b.dataset.fedit)); }));
     $$('[data-out]').forEach((b) => b.addEventListener('click', async (e) => {
@@ -352,7 +357,6 @@ route('/pieces', async () => {
   const head = pageHead('樂譜與編制', `${p.insider ? `本學期 ${list.filter((x) => !x.archived).length} 首・總長約 <span class="mono">${Math.round(total)}</span> 分鐘` : '你參與演出的曲目'}`,
     `${p.insider ? '<a class="btn sm" href="#/lineup">所有編制</a><a class="btn sm" href="#/seating/tutti">座位表：大團</a><a class="btn sm" href="#/seating/sizhu">座位表：絲竹</a>' : ''}${p.officer ? `<button class="btn ghost sm" id="arch">${showArch ? '隱藏封存' : '顯示封存'}</button><button class="btn sm" id="add-folder">＋ 新增資料夾</button><button class="btn pri" id="add-piece">＋ 新增曲目</button>` : ''}`);
   if (!list.length && !fl.length) return head + empty('還沒有曲目', p.officer ? '按「新增曲目」，再為每首曲子設定聲部和排人。' : '幹部建立曲目與編制後會出現在這裡。');
-  if (!p.insider) return head + `<div class="piece-grid">${list.map((pc) => card(pc)).join('')}</div>`;
   // 最下面固定一個「全部曲目」
   return head + fl.map(folderBox).join('') + `<details class="pfolder all" data-folder="all" ${isOpen('all') ? 'open' : ''}>
       <summary><span class="pf-name">📁 全部曲目</span><span class="muted small">${list.length} 首</span></summary>
@@ -366,10 +370,12 @@ route('/pieces/:id', async ({ id }) => {
   if (!pc) return empty('找不到這首曲目', '可能已刪除，或你沒有參與這首曲目。', '<a class="btn" href="#/pieces">回曲目</a>');
   const pts = parts.filter((x) => x.piece_id === id);
   const nAsg = asg.filter((a) => pts.some((x) => x.id === a.part_id)).length;  // 這首目前排了幾筆人
-  const [{ data: scores }, { data: chart }] = await Promise.all([
+  const [{ data: scores }, { data: chart }, { folders, items }] = await Promise.all([
     sb.from('scores').select('*').eq('piece_id', id).order('created_at'),
     sb.from('seating_charts').select('*').eq('piece_id', id).maybeSingle(),
+    loadFolders(),
   ]);
+  const places = folderNames(id, folders.filter((f) => pc.archived || !f.archived), items);  // 在哪個資料夾，就是哪一場的
   // 排人：幹部全部；組長排自己組；小老師排自己帶的聲部與它的分部（與資料庫 can_staff_part 一致）
   const canStaff = (pt) => p.officer || pt.tutor_id === me() || (pt.parent_id && pts.find((x) => x.id === pt.parent_id)?.tutor_id === me())
     || (p.leader && mySecs().includes(pt.section || guessSection(pt.name)));
@@ -394,7 +400,7 @@ route('/pieces/:id', async ({ id }) => {
     $$('[data-part-edit]').forEach((b) => (b.onclick = () => editPart(cx, pts.find((x) => x.id === b.dataset.partEdit))));
     $$('[data-assign]').forEach((b) => (b.onclick = () => assign(pts.find((x) => x.id === b.dataset.assign), asg, ringers)));
     $$('[data-up]').forEach((b) => (b.onclick = () => uploadScore(pc, b.dataset.up)));
-    $$('[data-score]').forEach((b) => (b.onclick = () => openScore((scores || []).find((s) => s.id === b.dataset.score))));
+    $$('[data-score]').forEach((b) => (b.onclick = () => getScore((scores || []).find((s) => s.id === b.dataset.score), pc.title)));
     $$('[data-score-edit]').forEach((b) => (b.onclick = () => editScore((scores || []).find((s) => s.id === b.dataset.scoreEdit))));
     $$('[data-divisi-toggle]').forEach((b) => (b.onclick = () => {
       const open = b.getAttribute('aria-expanded') !== 'true';
@@ -404,7 +410,7 @@ route('/pieces/:id', async ({ id }) => {
     }));
   });
   const scoreLinks = (partId, sec = null) => (scores || []).filter((s) => (s.part_id || null) === partId && (s.section || null) === sec).map((s) =>
-    `<span class="score"><button class="link" data-score="${s.id}">📄 ${esc(s.title || '樂譜')}</button>${s.audio_url ? `<a class="link" href="${esc(s.audio_url)}" target="_blank" rel="noopener">▶ 示範</a>` : ''}${p.officer ? `<button class="icon-btn" data-score-edit="${s.id}" aria-label="編輯樂譜">⋯</button>` : ''}</span>`).join('');
+    `<span class="score"><button class="link" data-score="${s.id}" title="下載">📄 ${esc(s.title || '樂譜')}</button>${s.audio_url ? `<a class="link" href="${esc(s.audio_url)}" target="_blank" rel="noopener">▶ 示範</a>` : ''}${p.officer ? `<button class="icon-btn" data-score-edit="${s.id}" aria-label="編輯樂譜">⋯</button>` : ''}</span>`).join('');
   // 一列聲部或分部；o.scores 是要顯示哪個聲部的分譜（分部沒有自己的譜，排在裡面的人看所屬聲部的）
   const partRow = (pt, o) => {
     const a = asg.filter((x) => x.part_id === pt.id); const short = shortageOf(pt, pts, asg);
@@ -422,10 +428,10 @@ route('/pieces/:id', async ({ id }) => {
   const full = (scores || []).filter((s) => !s.part_id && !s.section);
   const secs = SECTIONS.filter((x) => (scores || []).some((s) => s.section === x)); // 舊的分組樂譜，有才顯示
   return `<a class="back" href="#/pieces">← 曲目</a>` +
-    pageHead(pc.title, `${esc(pc.composer || '')}${pc.duration_min ? ` · <span class="mono">${pc.duration_min} 分鐘</span>` : ''}`, p.officer ? `${nAsg ? `<button class="btn ghost" id="clear-asg" title="把這首曲子所有聲部的排人清掉，聲部和樂譜會留著">清空編制</button>` : ''}<button class="btn" id="edit-piece">編輯曲目</button>` : '') +
+    pageHead(pc.title, [esc(pc.composer || ''), pc.duration_min ? `<span class="mono">${pc.duration_min} 分鐘</span>` : '', esc(places.join('、'))].filter(Boolean).join(' · '), p.officer ? `${nAsg ? `<button class="btn ghost" id="clear-asg" title="把這首曲子所有聲部的排人清掉，聲部和樂譜會留著">清空編制</button>` : ''}<button class="btn" id="edit-piece">編輯曲目</button>` : '') +
     (pc.notes ? `<p class="note">${esc(pc.notes)}</p>` : '') +
     ((p.officer || full.length || secs.length) ? `<section class="card"><div class="card-head"><h2>樂譜</h2>${p.officer ? '<span class="actions"><button class="btn sm" id="up-full">上傳總譜</button><button class="btn sm pri" id="batch-up">批次上傳</button></span>' : ''}</div>
-      ${p.officer ? `<p class="small muted">用 Ling Ling Suite 拆好的分譜和總譜可以整包丟進「批次上傳」，網站會依檔名對到下面的聲部。${pc.ensemble === 'sizhu' ? '這是絲竹曲目，總譜只有排進這首曲子的人看得到。' : '這是大團曲目，總譜只有組長和聲部長看得到。'}</p>` : ''}
+      ${p.officer ? `<p class="small muted">用 Ling Ling Suite 拆好的分譜和總譜可以整包丟進「批次上傳」，網站會依檔名對到下面的聲部。總譜大家都看得到，分譜只有排到那個聲部的人看得到。</p>` : ''}
       <div class="sec-row"><div class="sec-name"><b class="small">總譜</b></div><div class="scores">${full.length ? scoreLinks(null) : '<span class="muted small">尚未上傳</span>'}</div></div>
       ${secs.map((x) => `<div class="sec-row"><div class="sec-name">${sectionChip(x)}</div><div class="scores">${scoreLinks(null, x)}</div></div>`).join('')}
     </section>` : '') +
@@ -509,7 +515,7 @@ async function importToPiece(sheet, piece, parts, ringers) {
   }
   return { people: rows.length, guests: rows.filter((x) => x.guest_name).length, made, removed, kept };
 }
-function importPanel(pieces, ringers) {
+function importPanel(pieces, ringers, names) {
   const live = pieces.filter((pc) => !pc.archived);
   const people = [...state.people.values()].filter((p) => p.status === 'active');
   const tag = (n) => { const m = matchPerson(n, people, ringers); return m.guest_name ? `<span class="imp-n guest" title="網站上找不到這個人，會先記名字">${esc(n.name)}</span>` : `<span class="imp-n ok">${esc(n.name)}</span>`; };
@@ -518,15 +524,15 @@ function importPanel(pieces, ringers) {
       <span class="imp-n ok">藍字</span>是對到網站帳號的人，<span class="imp-n guest">虛線</span>是還沒加入網站、先記名字的人。</p>
     ${importDraft.map((sh, i) => `<div class="imp-sheet">
       <h3>${esc(sh.sheet)}<small class="muted">　${sh.rows.length} 個樂器</small></h3>
-      <div class="imp-pick">${live.map((pc) => `<label class="check"><input type="checkbox" data-imp="${i}" value="${pc.id}" ${sh.pieceIds.includes(pc.id) ? 'checked' : ''}><span>${esc(pc.title)}</span></label>`).join('')}</div>
+      <div class="imp-pick">${live.map((pc) => `<label class="check"><input type="checkbox" data-imp="${i}" value="${pc.id}" ${sh.pieceIds.includes(pc.id) ? 'checked' : ''}><span>${esc(names.get(pc.id))}</span></label>`).join('')}</div>
       <table class="lineup-t"><tbody>${sh.rows.map((r) => `<tr><th>${esc(r.inst)}</th><td>${r.names.map(tag).join('')}</td></tr>`).join('')}</tbody></table></div>`).join('')}
     <div class="imp-go"><button class="btn pri" id="imp-go">匯入勾選的曲目</button></div></section>`;
 }
 
 route('/lineup', async () => {
   const p = state.p;
-  const { pieces, parts, asg, ringers } = await loadAll();
-  const live = pieces.filter((pc) => !pc.archived);
+  const [{ pieces, parts, asg, ringers }, { folders, items }] = await Promise.all([loadAll(), loadFolders()]);
+  const live = pieces.filter((pc) => !pc.archived), titles = pieceTitles(live, folders.filter((f) => !f.archived), items);
   setTimeout(() => {
     $('#lineup-print')?.addEventListener('click', () => window.print());
     $('#imp-file')?.addEventListener('change', async (e) => {
@@ -565,7 +571,7 @@ route('/lineup', async () => {
     const kids = (pt) => parts.filter((x) => x.parent_id === pt.id && asg.some((a) => a.part_id === x.id));
     const names = (pt) => asg.filter((a) => a.part_id === pt.id).map((a) => a.guest_name ? `<span class="guest-n" title="還沒加入網站">${esc(plainName(a, ringers))}</span>` : esc(plainName(a, ringers))).join('、');
     const row = (pt) => `<tr><th>${esc(pt.name)}</th><td>${names(pt)}</td></tr>`;
-    return `<section class="card lineup-piece"><div class="card-head"><h2><a href="#/pieces/${pc.id}">${esc(pc.title)}</a></h2>
+    return `<section class="card lineup-piece"><div class="card-head"><h2><a href="#/pieces/${pc.id}">${esc(titles.get(pc.id))}</a></h2>
         <a class="btn sm no-print" href="#/pieces/${pc.id}/seating">座位表</a></div>
       <table class="lineup-t"><tbody>${pts.map((pt) => (kids(pt).length ? kids(pt).map((k) => row({ ...k, name: pt.name + ' ' + k.name })).join('') : row(pt))).join('')}</tbody></table></section>`;
   };
@@ -573,11 +579,11 @@ route('/lineup', async () => {
     const list = live.filter((pc) => (pc.ensemble || 'tutti') === ens), done = list.filter(hasAny), rest = list.filter((pc) => !hasAny(pc));
     if (!list.length) return '';
     return `<h2 class="section-h">${label}（${done.length} 首）</h2>${done.length ? `<div class="lineup-grid">${done.map(block).join('')}</div>` : ''}` +
-      (rest.length ? `<p class="small muted no-print">還沒排編制：${rest.map((pc) => `<a href="#/pieces/${pc.id}">${esc(pc.title)}</a>`).join('、')}</p>` : '');
+      (rest.length ? `<p class="small muted no-print">還沒排編制：${rest.map((pc) => `<a href="#/pieces/${pc.id}">${esc(titles.get(pc.id))}</a>`).join('、')}</p>` : '');
   };
   const actions = `${p.officer ? '<label class="btn no-print">匯入 Excel<input type="file" id="imp-file" accept=".xlsx,.xls,.csv" hidden></label>' : ''}<button class="btn no-print" id="lineup-print">列印</button>`;
   return `<a class="back no-print" href="#/pieces">← 樂譜與編制</a>` +
     pageHead('所有編制', '本學期每首曲子的聲部與排人；<span class="guest-n">虛線底</span>的是還沒加入網站的人', actions) +
-    (importDraft && p.officer ? importPanel(pieces, ringers) : '') +
+    (importDraft && p.officer ? importPanel(pieces, ringers, titles) : '') +
     (live.length ? group('tutti', '大團') + group('sizhu', '絲竹') : empty('還沒有曲目'));
 });

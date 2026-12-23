@@ -196,6 +196,11 @@ export function errText(e) {
   return m || '操作沒有成功，請再試一次。';
 }
 // 執行一個資料庫動作；失敗就跳出提示並回傳 null
+// 曲目資料夾與裡面有哪些曲目（槍手只讀得到有自己曲目的）
+export async function loadFolders() {
+  const [f, i] = await Promise.all([sb.from('piece_folders').select('*').order('sort').order('created_at'), sb.from('piece_folder_items').select('folder_id,piece_id,sort')]);
+  return { folders: f.data || [], items: i.data || [] };
+}
 export async function run(fn, ok) {
   try {
     const r = await fn();
@@ -227,6 +232,7 @@ export function formDialog({ title, fields, submit = '儲存', danger = null, sw
       if (f.type === 'textarea') ctl = `<textarea id="${id}" name="${f.name}" ${req} rows="${f.rows || 4}">${esc(v)}</textarea>`;
       else if (f.type === 'select') ctl = `<select id="${id}" name="${f.name}" ${req}>${f.options.map(([k, l]) => `<option value="${esc(k)}" ${String(k) === String(v) ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
       else if (f.type === 'checks') ctl = `<div class="checks">${f.options.map(([k, l]) => k === null ? `<span class="checks-h">${esc(l)}</span>` : `<label class="check"><input type="checkbox" name="${f.name}" value="${esc(k)}" ${(v || []).includes(k) ? 'checked' : ''}><span>${esc(l)}</span></label>`).join('') || '<span class="muted">沒有可選的項目</span>'}</div>`;
+      else if (f.type === 'order') ctl = `<ol class="order" data-order="${f.name}">${f.options.map(([k, l]) => `<li data-v="${esc(k)}"><span>${esc(l)}</span><button type="button" class="icon-btn" data-move="-1" aria-label="${esc(l)}往前">↑</button><button type="button" class="icon-btn" data-move="1" aria-label="${esc(l)}往後">↓</button></li>`).join('')}</ol>`;
       else if (f.type === 'photos') ctl = `<div class="photo-field" data-photos="${f.name}">
         <div class="photo-grid">${(v || []).map((u, i) => `<div class="ph-item" data-keep="${i}"><img src="${esc(u.url || '')}" alt=""><button type="button" class="ph-x" aria-label="移除這張">✕</button></div>`).join('')}</div>
         <label class="btn sm ph-add"><input type="file" accept="image/*" multiple hidden>＋ 加照片</label></div>`;
@@ -254,6 +260,7 @@ export function formDialog({ title, fields, submit = '儲存', danger = null, sw
       for (const f of fields) {
         if (f.type === 'note' || f.type === 'info') continue;
         if (f.type === 'photos') { const box = d.querySelector(`[data-photos="${f.name}"]`); out[f.name] = { keep: [...box.querySelectorAll('[data-keep]:not(.del)')].map((x) => (f.value || [])[+x.dataset.keep].path), files: (box._files || []).filter(Boolean) }; continue; }
+        if (f.type === 'order') { out[f.name] = [...d.querySelectorAll(`[data-order="${f.name}"] > li`)].map((x) => x.dataset.v); continue; }
         if (f.type === 'checks') out[f.name] = [...d.querySelectorAll(`input[name="${f.name}"]:checked`)].map((x) => x.value);
         else if (f.type === 'toggle') out[f.name] = d.querySelector(`[name="${f.name}"]`).checked;
         else { const val = d.querySelector(`[name="${f.name}"]`).value.trim(); out[f.name] = f.type === 'number' ? (val === '' ? null : Number(val)) : val; }
@@ -269,6 +276,14 @@ export function formDialog({ title, fields, submit = '儲存', danger = null, sw
     };
     d.addEventListener('change', (e) => { if (e.target.name) onChange?.(e.target.name, e.target.value, d); sync(); });
     sync();
+    // 排順序：↑↓ 跟隔壁對調，焦點留在按的那顆，可以連著按
+    d.querySelectorAll('[data-order]').forEach((list) => list.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-move]'); if (!b) return;
+      const li = b.closest('li'), up = b.dataset.move === '-1', to = up ? li.previousElementSibling : li.nextElementSibling;
+      if (!to) return;
+      if (up) to.before(li); else to.after(li);
+      b.focus();
+    }));
     d.querySelectorAll('[data-photos]').forEach((box) => {
       box._files = [];
       const max = 9, count = () => box.querySelectorAll('.ph-item:not(.del)').length;

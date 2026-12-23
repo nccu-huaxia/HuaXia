@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { perms, eventDefaults, calendarsFor, partShortage, rateLevel, twParts, twToIso, daysFromToday, defaultRollStatus, progressPct, twWeekday, folderArchivePlan, folderPieces, pieceChoices, pieceDiff } from '../js/logic.js';
+import { perms, eventDefaults, calendarsFor, partShortage, rateLevel, twParts, twToIso, daysFromToday, defaultRollStatus, progressPct, twWeekday, folderArchivePlan, folderPieces, pieceChoices, pieceDiff, folderOrder, pieceTitles, scoreFileName } from '../js/logic.js';
 
 test('槍手只有 ringer 身分時是 ringerOnly，不算社內成員', () => {
   const p = perms(['ringer']);
@@ -520,6 +520,29 @@ test('資料夾的座位表：沒封存的資料夾只算沒封存的曲目，�
   const pieces = [P('b', '10. 乙', true), P('a', '2. 甲'), P('d', '別的資料夾')];
   assert.deepEqual(folderPieces(NOW, pieces, inFolder('f1', 'a', 'b')).map((x) => x.id), ['a']);
   assert.deepEqual(folderPieces(OLD, pieces, [...inFolder('f3', 'a', 'b'), ...inFolder('f2', 'd')]).map((x) => x.id), ['a', 'b']);
+});
+
+test('資料夾裡的順序：排過的照排的順序，沒排過的接在後面照曲名', () => {
+  const pieces = [P('a', '1. 甲'), P('b', '2. 乙'), P('c', '3. 丙'), P('d', '4. 丁')];
+  const items = [{ folder_id: 'f1', piece_id: 'c', sort: 1 }, { folder_id: 'f1', piece_id: 'a', sort: 2 }, { folder_id: 'f1', piece_id: 'd', sort: 0 }, { folder_id: 'f1', piece_id: 'b', sort: 0 },
+    { folder_id: 'f2', piece_id: 'b', sort: 1 }];
+  assert.deepEqual([...pieces].sort(folderOrder('f1', items)).map((x) => x.id), ['c', 'a', 'b', 'd']);
+  assert.deepEqual(folderPieces(NOW, pieces, items).map((x) => x.id), ['c', 'a', 'b', 'd']);   // 座位表的上一首、下一首也照這個順序
+});
+
+test('同名的曲目：寫上所在的資料夾才分得出是哪一場；沒有同名的照原本的曲名', () => {
+  const pieces = [P('a', '望春風'), P('b', '望春風'), P('c', '泰芙努特'), P('d', '望春風')];
+  const folders = [{ id: 'f1', name: '夏季公演 臺北場' }, { id: 'f2', name: '夏季公演 高雄場' }];
+  const names = pieceTitles(pieces, folders, [...inFolder('f1', 'a', 'c'), ...inFolder('f2', 'b')]);
+  assert.deepEqual([...names.values()], ['望春風（夏季公演 臺北場）', '望春風（夏季公演 高雄場）', '泰芙努特', '望春風']);
+  assert.deepEqual(pieceChoices(pieces.slice(0, 2), [], names), [['a', '望春風（夏季公演 臺北場）'], ['b', '望春風（夏季公演 高雄場）']]);
+});
+
+test('下載的樂譜檔名：曲名-聲部，副檔名照原檔；名稱裡已經有曲名就不重複；不能當檔名的字換掉', () => {
+  assert.equal(scoreFileName('春天 Ⅳ 水鄉綠野', { title: '梆笛', file_path: 'lingling/x/abc-1.pdf' }), '春天 Ⅳ 水鄉綠野-梆笛.pdf');
+  assert.equal(scoreFileName('望春風', { title: '01-望春風-梆笛', file_path: 'x/full/1_a.PDF' }), '01-望春風-梆笛.pdf');
+  assert.equal(scoreFileName('望春風', { title: '定音鼓/吊鈸', file_path: 'x/y/1_a.jpg' }), '望春風-定音鼓_吊鈸.jpg');
+  assert.equal(scoreFileName('望春風', { title: '', file_path: 'x/y' }), '望春風-樂譜.pdf');
 });
 
 test('行程的曲目選項：沒封存的，加上這場已經掛著的已封存曲目；新增行程只有沒封存的', () => {

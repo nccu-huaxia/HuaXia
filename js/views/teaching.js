@@ -1,5 +1,5 @@
-import { sb, state, me, route, esc, run, toast, formDialog, pageHead, empty, chipPerson, activePeople, nameOf, sectionChip, fmtDate, render, $, $$ } from '../core.js';
-import { byTitle, SECTIONS, progressPct } from '../logic.js';
+import { sb, state, me, route, esc, run, toast, formDialog, pageHead, empty, chipPerson, activePeople, nameOf, sectionChip, fmtDate, render, $, $$, loadFolders } from '../core.js';
+import { byTitle, SECTIONS, progressPct, pieceTitles } from '../logic.js';
 
 const TABS = { classes: '教學班', resources: '教學資源', reports: '練習回報' };
 
@@ -105,15 +105,17 @@ async function resourcesTab() {
 }
 
 async function reportsTab() {
-  const [{ data }, { data: fb }, { data: pieces }] = await Promise.all([
+  const [{ data }, { data: fb }, { data: pieces }, { folders, items }] = await Promise.all([
     sb.from('practice_reports').select('*').order('created_at', { ascending: false }).limit(60),
     sb.from('report_feedback').select('*').order('created_at'),
     sb.from('pieces').select('id,title').eq('archived', false).order('title'),
+    loadFolders(),
   ]);
+  const names = pieceTitles(pieces || [], folders.filter((f) => !f.archived), items);
   const add = async () => {
     const v = await formDialog({ title: '新增練習回報', submit: '送出', fields: [
       { name: 'title', label: '標題', required: true, full: true, placeholder: '例：泰芙努特 B 段 慢速' },
-      { name: 'piece_id', label: '曲目', type: 'select', options: [['', '（基本功／其他）'], ...(pieces || []).sort(byTitle).map((p) => [p.id, p.title])] },
+      { name: 'piece_id', label: '曲目', type: 'select', options: [['', '（基本功／其他）'], ...(pieces || []).sort(byTitle).map((p) => [p.id, names.get(p.id)])] },
       { name: 'url', label: '錄音或影片連結', type: 'url', required: true, full: true, placeholder: '雲端硬碟、YouTube（不公開）等' },
       { name: 'note', label: '想請教的地方', type: 'textarea', full: true },
     ] });
@@ -127,7 +129,7 @@ async function reportsTab() {
       if (await run(() => sb.from('report_feedback').insert({ report_id: f.dataset.fb, body }))) render();
     }));
   });
-  const ptitle = (id) => (pieces || []).find((p) => p.id === id)?.title;
+  const ptitle = (id) => names.get(id);
   return '<div class="row-end"><button class="btn pri" id="add-rep">＋ 新增練習回報</button></div>' +
     ((data || []).length ? (data || []).map((r) => `<article class="card report">
       <div class="card-head"><div>${chipPerson(r.user_id)} <span class="muted small mono">${fmtDate(r.created_at)}</span></div>${r.piece_id ? `<span class="chip">${esc(ptitle(r.piece_id) || '曲目')}</span>` : ''}</div>

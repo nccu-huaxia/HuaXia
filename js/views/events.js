@@ -1,7 +1,7 @@
 import { secsOf, mySecs } from '../core.js';
-import { sb, state, me, route, go, esc, run, readAll, toast, formDialog, armDelete, pageHead, empty, fmtDate, fmtTime, fmtRange, chipPerson, nameOf, sectionChip, render, $, $$, DEMO } from '../core.js';
+import { sb, state, me, route, go, esc, run, readAll, toast, formDialog, armDelete, pageHead, empty, fmtDate, fmtTime, fmtRange, chipPerson, nameOf, sectionChip, render, $, $$, DEMO, loadFolders } from '../core.js';
 import { shrink } from './announcements.js';
-import { byTitle, pieceChoices, pieceDiff, KIND_LABEL, LEAVE_LABEL, ATT_LABEL, SECTIONS, sectionsOf, isAttend, eventDefaults, kindsDefaults, kindsLabel, twParts, twWeekday, twToIso, daysFromToday, defaultRollStatus, replyLine, rateLevel } from '../logic.js';
+import { byTitle, pieceChoices, pieceDiff, pieceTitles, KIND_LABEL, LEAVE_LABEL, ATT_LABEL, SECTIONS, sectionsOf, isAttend, eventDefaults, kindsDefaults, kindsLabel, twParts, twWeekday, twToIso, daysFromToday, defaultRollStatus, replyLine, rateLevel } from '../logic.js';
 
 export async function invokeFn(name, body) {
   if (DEMO) return { ok: true };
@@ -42,6 +42,7 @@ export async function editEvent(ev = null) {
   const got = await readAll(sb.from('pieces').select('id,title,archived'), ev ? sb.from('event_pieces').select('piece_id').eq('event_id', ev.id) : { data: [] }, sb.from('classes').select('id,name'));
   if (!got) return;
   const [pieces, linked, classes] = got;
+  const { folders, items } = await loadFolders();
   const cur = linked.map((x) => x.piece_id);
   const s = ev ? twParts(ev.starts_at) : null, e2 = ev ? twParts(ev.ends_at) : null;
   const v = await formDialog({
@@ -56,7 +57,7 @@ export async function editEvent(ev = null) {
       { name: 'location', label: '地點', value: ev?.location, placeholder: '例：721、視聽館' },
       { name: 'sections', label: '分部課組別（可複選）', type: 'checks', full: true, value: sectionsOf(ev), options: SECTIONS.map((x) => [x, x]), hint: '有勾「分部課」時才需要。好幾組一起上就都勾，例如彈撥＋低音' },
       { name: 'class_id', label: '教學班', type: 'select', value: ev?.class_id || '', options: [['', '（不是教學班）'], ...classes.map((c) => [c.id, c.name])], hint: '有勾「教學班」時才需要' },
-      { name: 'pieces', label: '這次練習的曲目', type: 'checks', value: cur, options: pieceChoices(pieces, cur), full: true, hint: '有勾選曲目時，沒被排到這些曲目的人自動算「無曲」，不計入出席率' },
+      { name: 'pieces', label: '這次練習的曲目', type: 'checks', value: cur, options: pieceChoices(pieces, cur, pieceTitles(pieces.filter((x) => !x.archived || cur.includes(x.id)), folders, items)), full: true, hint: '有勾選曲目時，沒被排到這些曲目的人自動算「無曲」，不計入出席率' },
       { name: 'note', label: '備註／練習順序', type: 'textarea', value: ev?.note, full: true, placeholder: '例：\n19:30 草蜢\n20:30 春節序曲', hint: '寫在這裡的內容，會一起出現在 Discord 的每週詢問和前一天提醒' },
       { name: 'counts', label: '出席率', type: 'toggle', text: '這次計入出席率', value: ev ? ev.counts_attendance : true },
       { name: 'notify', label: '通知', type: 'toggle', text: '同步發送通知（DC）', value: !ev },
@@ -288,9 +289,10 @@ route('/events/:id', async ({ id }) => {
   const p = state.p;
   const { data: ev } = await sb.from('events').select('*').eq('id', id).maybeSingle();
   if (!ev) return empty('找不到這個行程', '可能已被刪除，或你沒有查看權限。', '<a class="btn" href="#/events">回行程</a>');
-  const [{ data: eps }, { data: myRow }] = await Promise.all([
+  const [{ data: eps }, { data: myRow }, { folders, items }] = await Promise.all([
     sb.from('event_pieces').select('piece_id, pieces(id,title)').eq('event_id', id),
     sb.from('leave_requests').select('*').eq('event_id', id).eq('user_id', me()).maybeSingle(),
+    loadFolders(),
   ]);
   const past = daysFromToday(ev.starts_at) < 0;
   const confirmed = isAttend(myRow);
@@ -325,7 +327,7 @@ route('/events/:id', async ({ id }) => {
     }));
   });
 
-  const pieces = (eps || []).map((x) => x.pieces).filter(Boolean).sort(byTitle);
+  const pieces = (eps || []).map((x) => x.pieces).filter(Boolean).sort(byTitle), names = pieceTitles(pieces, folders, items);
   const exp = roster.filter((r) => r.expected);
   const leaves = roster.filter((r) => r.expected && r.leave_type && !isAttend(r));
   const yes = exp.filter((r) => isAttend(r)).length;
@@ -342,7 +344,7 @@ route('/events/:id', async ({ id }) => {
     `<div class="grid2">
       <section class="card">
         <h2>這次練習</h2>
-        ${pieces.length ? `<div class="tags">${pieces.map((x) => `<a class="tag" href="#/pieces/${x.id}">${esc(x.title)}</a>`).join('')}</div>` : '<p class="muted">沒有指定曲目</p>'}
+        ${pieces.length ? `<div class="tags">${pieces.map((x) => `<a class="tag" href="#/pieces/${x.id}">${esc(names.get(x.id))}</a>`).join('')}</div>` : '<p class="muted">沒有指定曲目</p>'}
         ${ev.note ? `<p class="note">${esc(ev.note)}</p>` : ''}
         ${!ev.counts_attendance ? '<p class="muted small">這次不計入出席率</p>' : ''}
       </section>

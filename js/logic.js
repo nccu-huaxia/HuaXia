@@ -589,7 +589,27 @@ const idsIn = (folderId, items) => new Set(items.filter((x) => x.folder_id === f
 // 資料夾的座位表、舞台擺設要算哪些曲目：沒封存的資料夾只算沒封存的，已封存的資料夾全部都算
 export function folderPieces(folder, pieces, items) {
   const ids = idsIn(folder.id, items);
-  return pieces.filter((x) => ids.has(x.id) && (folder.archived || !x.archived)).sort(byTitle);
+  return pieces.filter((x) => ids.has(x.id) && (folder.archived || !x.archived)).sort(folderOrder(folder.id, items));
+}
+// 資料夾裡的順序：排過的照排的順序（piece_folder_items.sort 是 1、2、3…），沒排過的（0）接在後面照曲名
+export function folderOrder(folderId, items) {
+  const at = new Map(items.filter((x) => x.folder_id === folderId).map((x) => [x.piece_id, x.sort || Infinity]));
+  return (a, b) => (at.get(a.id) - at.get(b.id)) || byTitle(a, b);
+}
+export const folderNames = (pieceId, folders, items) => folders.filter((f) => items.some((x) => x.folder_id === f.id && x.piece_id === pieceId)).map((f) => f.name);
+// 同一首在兩場各放一份時曲名一樣：後面寫上資料夾才分得出是哪一場。沒有同名的照原本的曲名。回傳 Map（曲目 id → 要顯示的字）
+export function pieceTitles(pieces, folders, items) {
+  const same = new Map();
+  for (const x of pieces) same.set(x.title, (same.get(x.title) || 0) + 1);
+  return new Map(pieces.map((x) => {
+    const names = same.get(x.title) > 1 ? folderNames(x.id, folders, items) : [];
+    return [x.id, names.length ? `${x.title}（${names.join('、')}）` : x.title];
+  }));
+}
+// 下載時的檔名：曲名-聲部；網頁上傳的樂譜名稱常常已經有曲名，就不重複
+export function scoreFileName(pieceTitle, score) {
+  const name = score.title || '樂譜', type = /\.[a-z0-9]{2,5}$/i.exec(score.file_path || '')?.[0].toLowerCase() || '.pdf';
+  return (name.includes(pieceTitle) ? name : `${pieceTitle}-${name}`).replace(/[\\/:*?"<>|]/g, '_') + type;
 }
 // 封存（archived = true）或取消封存資料夾時，要列給幹部勾選的曲目。
 // 封存時，還在其他沒封存的資料夾（others）裡的預設不勾；取消封存時全勾
@@ -602,8 +622,9 @@ export function folderArchivePlan(folder, archived, pieces, folders, items) {
   });
 }
 // 勾選曲目的選項：沒封存的，加上已經選著的（cur）；不然封存的曲目會在儲存時不見
-export const pieceChoices = (pieces, cur = []) => pieces.filter((x) => !x.archived || cur.includes(x.id)).sort(byTitle)
-  .map((x) => [x.id, x.title + (x.archived ? '（已封存）' : '')]);
+// names：pieceTitles 的結果，同名的曲目才分得出來
+export const pieceChoices = (pieces, cur = [], names = new Map()) => pieces.filter((x) => !x.archived || cur.includes(x.id)).sort(byTitle)
+  .map((x) => [x.id, (names.get(x.id) || x.title) + (x.archived ? '（已封存）' : '')]);
 // 勾選前後差在哪些曲目：只寫入增減的部分
 export const pieceDiff = (cur, ids) => ({ add: ids.filter((x) => !cur.includes(x)), del: cur.filter((x) => !ids.includes(x)) });
 

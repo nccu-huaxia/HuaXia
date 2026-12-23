@@ -363,7 +363,7 @@ route('/folder/:fid/layout/:ens', async ({ fid, ens }) => {
   if (!p.seatEdit) return empty('只有幹部、組長、指導老師可以編輯舞台擺設');
   const [{ data: folder }, { data: items }, { data: allP }] = await Promise.all([
     sb.from('piece_folders').select('id,name,layouts,archived').eq('id', fid).maybeSingle(),
-    sb.from('piece_folder_items').select('folder_id,piece_id').eq('folder_id', fid),
+    sb.from('piece_folder_items').select('folder_id,piece_id,sort').eq('folder_id', fid),
     sb.from('pieces').select('id,title,ensemble,archived'),
   ]);
   if (!folder) return empty('找不到這個資料夾', '', '<a class="btn" href="#/pieces">回曲目</a>');

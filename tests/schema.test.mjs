@@ -314,18 +314,15 @@ test('排人：組長可以排自己組的聲部，不能排別組；座位表�
   assert.equal((await as(T2, `update seating_charts set seats='[2]' where piece_id='${P1}' returning piece_id`)).rows.length, 1);
 });
 
-test('總譜：絲竹曲目只有排進那首曲子的人看得到；大團曲目只有組長、聲部長看得到', async () => {
-  const L = '00000000-0000-0000-0000-0000000000b2'; // 前面測試建立的拉弦組長
+test('總譜：大團、絲竹都一樣，看得到那首曲子的人就看得到；槍手只有自己排進的曲子', async () => {
   await as(A, `insert into scores (piece_id,title) values ('${P1}','P1總譜'),('${P2}','P2總譜'); update pieces set ensemble='sizhu' where id='${P2}'`);
   const t = async (u) => (await as(u, `select title from scores where part_id is null and section is null order by title`)).rows.map((r) => r.title);
-  assert.deepEqual(await t(B), []);                    // 一般社員沒排進 P2（絲竹）：看不到
-  assert.deepEqual(await t(R), ['P2總譜']);            // 槍手排進 P2
-  assert.deepEqual(await t(L), ['P1總譜']);            // 組長：大團的看得到，沒排進的絲竹曲目看不到
-  await as(A, `insert into part_assignments (part_id,user_id) values ('${PT2}','${B}')`);
-  assert.deepEqual(await t(B), ['P2總譜']);            // 排進 P2 之後看得到
-  await as(A, `delete from part_assignments where part_id='${PT2}' and user_id='${B}'`);
-  await as(A, `update piece_parts set tutor_id='${B}' where id='${PT1}'`);
-  assert.deepEqual(await t(B), ['P1總譜']);            // 當上 P1 的聲部長
+  assert.deepEqual(await t(B), ['P1總譜', 'P2總譜']);  // 一般社員：沒排進 P2（絲竹）也看得到
+  assert.deepEqual(await t(R), ['P2總譜']);            // 槍手只排進 P2
+  await as(A, `update profiles set status='inactive' where id='${B}'`);
+  assert.deepEqual(await t(B), []);                    // 停用的帳號看不到
+  await as(A, `update profiles set status='active' where id='${B}'`);
+  await as(A, `update piece_parts set tutor_id='${B}' where id='${PT1}'`);  // 後面的測試用：阿B 是 P1 的聲部長
 });
 
 // ---------- 分部：聲部底下可以再分排人的單位（piece_parts.parent_id），只分兩層 ----------
@@ -972,7 +969,7 @@ test('編制可以排還沒加入網站的人（只存名字）；名字不能�
   await as(A, `delete from part_assignments where guest_name='王曉明'`);
 });
 
-test('曲目資料夾：幹部可以建、放曲目（一首可以在好幾個資料夾）；社員只能看', async () => {
+test('曲目資料夾：幹部可以建、放曲目（一首可以在好幾個資料夾）；社員只能看；槍手看得到有自己曲目的資料夾', async () => {
   const F = '77777777-7777-7777-7777-777777777771', F2 = '77777777-7777-7777-7777-777777777772';
   assert.equal((await as(A, `insert into piece_folders (id, name) values ('${F}', '1151公演'), ('${F2}', '絲竹比賽')`)).error, undefined);
   assert.equal((await as(A, `insert into piece_folder_items (folder_id, piece_id) values ('${F}', '${P1}'), ('${F2}', '${P1}')`)).error, undefined);
@@ -980,6 +977,13 @@ test('曲目資料夾：幹部可以建、放曲目（一首可以在好幾個�
   assert.ok((await as(B, `insert into piece_folders (name) values ('社員亂建')`)).error);
   assert.equal((await as(B, `select id from piece_folders`)).rows.length, 2);
   assert.equal((await as(B, `select piece_id from piece_folder_items`)).rows.length, 2);
+  // 槍手只排進 P2：看得到放了 P2 的資料夾，裡面也只看得到 P2；只有別人曲目的資料夾看不到
+  assert.equal((await as(R, `select id from piece_folders`)).rows.length, 0);
+  await as(A, `insert into piece_folder_items (folder_id, piece_id, sort) values ('${F}', '${P2}', 1)`);
+  assert.deepEqual((await as(R, `select name from piece_folders`)).rows.map((r) => r.name), ['1151公演']);
+  assert.deepEqual((await as(R, `select piece_id from piece_folder_items`)).rows.map((r) => r.piece_id), [P2]);
+  assert.ok((await as(R, `insert into piece_folders (name) values ('槍手亂建')`)).error);
+  await as(A, `delete from piece_folder_items where folder_id = '${F}' and piece_id = '${P2}'`);
   assert.ok((await as(A, `insert into piece_folders (name) values ('  ')`)).error);
   assert.equal((await as(A, `update piece_folders set archived = true where id = '${F2}' returning id`)).rows.length, 1);
   assert.equal((await as(B, `update piece_folders set archived = false where id = '${F2}' returning id`)).rows.length, 0);

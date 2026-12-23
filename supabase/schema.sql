@@ -1092,9 +1092,11 @@ $$;
 -- 曲目與編制：社內成員看全部；槍手只看自己參與的曲目
 create policy piece_read on public.pieces for select using (public.is_insider() or public.in_piece(id));
 create policy piece_write on public.pieces for all using (public.is_officer()) with check (public.is_officer());
-create policy pfolder_read on public.piece_folders for select using (public.is_insider());
+-- 槍手：看得到放了自己曲目的資料夾，裡面也只看得到自己的曲目
+create policy pfolder_read on public.piece_folders for select using (public.is_insider()
+  or exists (select 1 from public.piece_folder_items i where i.folder_id = piece_folders.id and public.in_piece(i.piece_id)));
 create policy pfolder_write on public.piece_folders for all using (public.is_officer()) with check (public.is_officer());
-create policy pfitem_read on public.piece_folder_items for select using (public.is_insider());
+create policy pfitem_read on public.piece_folder_items for select using (public.is_insider() or public.in_piece(piece_id));
 create policy pfitem_write on public.piece_folder_items for all using (public.is_officer()) with check (public.is_officer());
 grant select, insert, update, delete on public.piece_folders, public.piece_folder_items to authenticated;
 -- 整場固定的舞台擺設：記在資料夾上（大團、絲竹各一套）
@@ -1127,19 +1129,15 @@ language sql stable security definer set search_path = public as $$
     -- 分譜：排到這個聲部、或排到它任一個分部的人
     or (s.part_id is not null and (public.in_part(s.part_id)
       or exists (select 1 from piece_parts c where c.parent_id = s.part_id and public.in_part(c.id))))
-    -- 總譜：絲竹曲目只給排進這首曲子的人；大團曲目給組長；兩種都給這首曲子的聲部長（小老師）
-    or (s.part_id is null and s.section is null and (
-      (public.is_active() and exists (select 1 from pieces pc where pc.id = s.piece_id and pc.ensemble = 'sizhu')
-        and public.in_piece(s.piece_id))
-      or (public.is_active() and public.has_role('leader')
-        and exists (select 1 from pieces pc where pc.id = s.piece_id and coalesce(pc.ensemble, 'tutti') <> 'sizhu'))
-      or exists (select 1 from piece_parts pp where pp.piece_id = s.piece_id and pp.tutor_id = auth.uid())))
+    -- 總譜：看得到這首曲子的人都看得到，不分大團、絲竹（2026-12 起）；槍手只有自己排進的曲子
+    or (s.part_id is null and s.section is null and public.is_active()
+      and (public.is_insider() or public.in_piece(s.piece_id)))
     -- 舊的分組樂譜（相容）
     or (s.part_id is null and s.section is not null and (
       (public.is_insider() and s.section = any(public.my_sections()))
       or exists (select 1 from piece_parts pp where pp.piece_id = s.piece_id and pp.section = s.section and public.in_part(pp.id))))
 $$;
--- 樂譜：幹部與指導老師看全部；分譜看自己聲部（排在分部的看所屬聲部的）；分組樂譜看自己那一組
+-- 樂譜：幹部與指導老師看全部；總譜看得到曲子的人都看得到；分譜看自己聲部（排在分部的看所屬聲部的）；分組樂譜看自己那一組
 -- （槍手沒有組別：排進這首曲子、且聲部屬於該組時也看得到）
 create policy score_read on public.scores for select using (public.can_read_score(scores));
 create policy score_write on public.scores for all using (public.is_officer()) with check (public.is_officer());
